@@ -1,0 +1,30 @@
+# PlanB AI SDK
+
+PlanB AI SDK provides local model storage, embeddings, reranking and optional
+BotPsy query filters. Its static library supports C and C++20 consumers.
+
+```sh
+cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native
+ctest --test-dir build/native --no-tests=error --output-on-failure
+cmake --install build/native --prefix "$PWD/build/prefix"
+```
+
+On Linux, build and consume the SDK with the OpenSSL Crypto development library.
+Point CMake at the install prefix with `CMAKE_PREFIX_PATH` when configuring a consumer.
+
+```cmake
+find_package(PlanBAI 0.1.0 CONFIG REQUIRED)
+target_link_libraries(my_client PRIVATE PlanB::AI)
+```
+
+The public headers are `planb/llm.h`, `planb/llm.hpp`, `planb/models.hpp`,
+and `planb/commands.h`. The package preserves the existing `planb_llm_*` ABI.
+The base build provides model storage and query fallback. To enable inference,
+supply the pinned [CPU provider archives](docs/cpu-inference.md) or
+[llama.cpp archive](docs/command-filters.md) at configure time. Applications
+provide the [model files](docs/model-storage.md) separately.
+
+The SDK is GPL-3.0-or-later. See [NOTICE](NOTICE), [LICENSE](LICENSE),
+and the [source mapping](docs/provenance.md). See the [release guide](docs/releases.md)
+for download names, runtime locations and standalone package checks.

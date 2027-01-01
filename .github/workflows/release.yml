@@ -1,0 +1,82 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: AI SDK release
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
+      - '**/*.org'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.semver.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: semver
+        run: |
+          version=$(python3 -B -m ci.release --revision "$GITHUB_SHA")
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.number != ''
+    uses: ./.github/workflows/checks.yml
+    with:
+      version: ${{ needs.version.outputs.number }}
+      mode: release
+
+  package:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the release matrix and include corresponding sources
+        run: python3 -B -m ci.release --revision "$GITHUB_SHA" --version "$VERSION" --dist dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: planb-ai-sdk-release
+          path: dist/
+          if-no-files-found: error
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$tag" || gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release or tag already exists for $tag" >&2
+            exit 1
+          fi
+          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "PlanB AI SDK $tag" --generate-notes
+          uploaded=$(mktemp -d)
+          gh release download "$tag" --dir "$uploaded" --pattern '*'
+          cmp dist/SHA256SUMS "$uploaded/SHA256SUMS"
+          (cd "$uploaded" && sha256sum --check SHA256SUMS)
+          gh release edit "$tag" --draft=false

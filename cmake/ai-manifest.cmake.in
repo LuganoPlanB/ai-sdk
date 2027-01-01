@@ -1,0 +1,43 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# CPack runs this after staging the install tree and before creating the ZIP.
+set(root "${CPACK_TEMPORARY_DIRECTORY}")
+set(contents [=[manifest-schema=1
+package=planb-ai-sdk
+package-version=@PROJECT_VERSION@
+profile=@ai_profile@
+ai-abi=1
+source-extraction-base=ce0fb2d59758ce6710824d5df8c6fd1cfe5c25bd
+source-revision=@PLANB_AI_SOURCE_REVISION@
+compiler=@CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@
+configuration=]=])
+string(APPEND contents "${CPACK_BUILD_CONFIG}\n")
+string(APPEND contents [=[ort-archive-sha256=@ort_archive_sha256@
+ort-runtime-version=@ort_package_runtime_version@
+ort-runtime-sha256=@ort_digest@
+ort-shared-runtime-sha256=@ort_shared_digest@
+sentencepiece-archive-sha256=@spm_archive_sha256@
+llama-archive-sha256=@llama_sha256@
+openvino-headers=@ai_openvino_headers@
+model-distribution=external
+]=])
+if(NOT "@ort_binary@" STREQUAL "")
+    string(APPEND contents "ort-runtime=@ort_install_dir@/@ort_binary@\n")
+    string(APPEND contents "ort-shared-runtime=@ort_install_dir@/@ort_shared_binary@\n")
+endif()
+string(APPEND contents "\n[files]\n")
+
+file(GLOB_RECURSE entries RELATIVE "${root}" LIST_DIRECTORIES false "${root}/*")
+list(SORT entries)
+foreach(entry IN LISTS entries)
+    if(entry STREQUAL "manifest.lock")
+        continue()
+    endif()
+    if(IS_SYMLINK "${root}/${entry}")
+        message(FATAL_ERROR "SDK packages cannot contain symlinks: ${entry}")
+    endif()
+    file(SHA256 "${root}/${entry}" digest)
+    string(APPEND contents "${digest}  ${entry}\n")
+endforeach()
+file(WRITE "${root}/manifest.lock" "${contents}")

@@ -1,0 +1,58 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set(sdk_build "@CMAKE_CURRENT_BINARY_DIR@")
+string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef serial)
+set(run_root "${sdk_build}/installed-tests/${serial}")
+set(prefix "${run_root}/relocated")
+set(config_args)
+if(config)
+    set(config_args --config "${config}")
+endif()
+
+execute_process(COMMAND "@CMAKE_COMMAND@" --install "${sdk_build}" ${config_args}
+    --prefix "${run_root}/original" COMMAND_ECHO STDOUT COMMAND_ERROR_IS_FATAL ANY)
+file(RENAME "${run_root}/original" "${prefix}")
+
+set(runtime)
+if(NOT "@ort_binary@" STREQUAL "")
+    set(runtime_dir "${prefix}/@ort_install_dir@")
+    set(runtime "${runtime_dir}/@ort_binary@")
+    file(SHA256 "${runtime}" runtime_digest)
+    file(SHA256 "${runtime_dir}/@ort_shared_binary@" shared_digest)
+    if(NOT runtime_digest STREQUAL "@ort_digest@" OR NOT shared_digest STREQUAL "@ort_shared_digest@")
+        message(FATAL_ERROR "Relocated ONNX Runtime files differ from the pinned input")
+    endif()
+endif()
+
+set(generator_args -G "@CMAKE_GENERATOR@")
+if(NOT "@CMAKE_GENERATOR_PLATFORM@" STREQUAL "")
+    list(APPEND generator_args -A "@CMAKE_GENERATOR_PLATFORM@")
+endif()
+if(NOT "@CMAKE_GENERATOR_TOOLSET@" STREQUAL "")
+    list(APPEND generator_args -T "@CMAKE_GENERATOR_TOOLSET@")
+endif()
+execute_process(COMMAND "@CMAKE_COMMAND@" -S "@CMAKE_CURRENT_SOURCE_DIR@/tests/installed"
+    -B "${run_root}/consumer" ${generator_args}
+    "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@" "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@"
+    "-DCMAKE_C_COMPILER_LAUNCHER=@CMAKE_C_COMPILER_LAUNCHER@"
+    "-DCMAKE_CXX_COMPILER_LAUNCHER=@CMAKE_CXX_COMPILER_LAUNCHER@"
+    "-DPLANB_PACKAGE_VERSION=@PROJECT_VERSION@" "-DCMAKE_BUILD_TYPE=@CMAKE_BUILD_TYPE@"
+    "-DPLANB_TEST_PREFIX=${prefix}"
+    "-DPLANB_TEST_AI_RUNTIME=${runtime}"
+    "-DPLANB_TEST_AI_MODEL=@PLANB_LLM_E5_INT8_TEST_MODEL@"
+    "-DPLANB_TEST_AI_MMARCO_MODEL=@PLANB_LLM_MMARCO_TEST_MODEL@"
+    "-DPLANB_TEST_AI_BOTPSY_MODEL=@PLANB_LLM_BOTPSY_TEST_MODEL@"
+    "-DPLANB_TEST_HOST_ORT=@PLANB_TEST_HOST_ORT@"
+    "-DPLANB_TEST_HOST_ORT_INCLUDE=@PLANB_TEST_HOST_ORT_INCLUDE@"
+    COMMAND_ECHO STDOUT COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "@CMAKE_COMMAND@" --build "${run_root}/consumer" ${config_args}
+    COMMAND_ECHO STDOUT COMMAND_ERROR_IS_FATAL ANY)
+
+set(test_config)
+if(config)
+    set(test_config -C "${config}")
+endif()
+execute_process(COMMAND "@CMAKE_CTEST_COMMAND@" --test-dir "${run_root}/consumer"
+    ${test_config} --no-tests=error --output-on-failure --verbose --output-junit "${run_root}/consumer.xml"
+    COMMAND_ECHO STDOUT COMMAND_ERROR_IS_FATAL ANY)

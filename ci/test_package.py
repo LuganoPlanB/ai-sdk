@@ -1,0 +1,73 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+from ci.package import PACKAGE_FILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
+from ci.release import next_version, prepare_payload
+
+
+class ReleaseVersion(unittest.TestCase):
+    def test_bootstrap(self):
+        self.assertEqual(next_version(None, ['docs: initial documentation']), '0.1.0')
+
+    def test_no_bump(self):
+        self.assertEqual(next_version('v0.1.0', []), '')
+        self.assertEqual(next_version('v0.1.0', ['docs: update README', 'ci: update runner']), '')
+
+    def test_conventional_bumps(self):
+        self.assertEqual(next_version('v1.2.3', ['fix(ai): retain cache']), '1.2.4')
+        self.assertEqual(next_version('v1.2.3', ['feat: add target', 'perf: reduce allocation']), '1.3.0')
+        self.assertEqual(next_version('v1.2.3', ['feat(ai)!: change the target']), '2.0.0')
+        self.assertEqual(next_version('v1.2.3', ['refactor: new target\n\nBREAKING CHANGE: drop old target']), '2.0.0')
+
+
+class PackageValidation(unittest.TestCase):
+    profile = 'linux-musl-x64'
+
+    def write_fixture(self, directory, *, weights=False, mismatch=False, unsafepath=False):
+        license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
+        payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS,
+                   f'lib/lib{SDK}.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
+        payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
+        if weights:
+            payload['share/fixture.onnx'] = b'fixture weight name'
+        if unsafepath:
+            payload['../unexpected'] = b'fixture path'
+        inventory = ''.join(f'{sha256(data).hexdigest()}  {name}\n' for name, data in payload.items())
+        if mismatch:
+            payload[f'lib/lib{SDK}.a'] = b'mismatched fixture'
+        payload['manifest.lock'] = (
+            f'manifest-schema=1\npackage={SDK}\npackage-version=0.1.0\nprofile={self.profile}\n'
+            f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n\n[files]\n{inventory}'
+        )
+        path = Path(directory) / f'{SDK}-{self.profile}.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            for name, data in payload.items():
+                archive.writestr(name, data)
+        return path
+
+    def test_versioned_package(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = self.write_fixture(work)
+            self.assertEqual(verify_package(path, '0.1.0', self.profile, False)['profile'], self.profile)
+            with self.assertRaisesRegex(ValueError, 'identity or version'):
+                verify_package(path, '0.2.0', self.profile, False)
+
+    def test_reject_weight_digest_and_path_mismatches(self):
+        cases = [('weights', 'Bundled model weights'), ('mismatch', 'Package digest mismatch'),
+                 ('unsafepath', 'Unsafe ZIP entry')]
+        with tempfile.TemporaryDirectory() as work:
+            for flag, message in cases:
+                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, message):
+                    verify_package(self.write_fixture(work, **{flag: True}), '0.1.0', self.profile, False)
+
+    def test_release_requires_all_platform_and_source_assets(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.write_fixture(work)
+            with self.assertRaisesRegex(ValueError, 'missing release asset'):
+                prepare_payload(Path(work), '0.1.0', '0' * 40, Path.cwd())
