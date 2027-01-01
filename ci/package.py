@@ -25,7 +25,8 @@ def require(condition, message):
 
 
 def read_manifest(archive):
-    header, separator, body = archive.read('manifest.lock').decode().partition('\n[files]\n')
+    manifest = archive.read('manifest.lock').decode().replace('\r\n', '\n')
+    header, separator, body = manifest.partition('\n[files]\n')
     require(separator, 'Missing manifest file inventory')
     fields = dict(line.split('=', 1) for line in header.splitlines() if line)
     checksums = {}

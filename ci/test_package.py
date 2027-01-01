@@ -29,7 +29,8 @@ class ReleaseVersion(unittest.TestCase):
 class PackageValidation(unittest.TestCase):
     profile = 'linux-musl-x64'
 
-    def write_fixture(self, directory, *, weights=False, mismatch=False, unsafepath=False):
+    def write_fixture(self, directory, *, weights=False, mismatch=False, unsafepath=False,
+                      newline='\n', inventory_marker='[files]', invalid_checksum=False):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
         payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS,
                    f'lib/lib{SDK}.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
@@ -39,12 +40,14 @@ class PackageValidation(unittest.TestCase):
         if unsafepath:
             payload['../unexpected'] = b'fixture path'
         inventory = ''.join(f'{sha256(data).hexdigest()}  {name}\n' for name, data in payload.items())
+        if invalid_checksum:
+            inventory = 'z' + inventory[1:]
         if mismatch:
             payload[f'lib/lib{SDK}.a'] = b'mismatched fixture'
         payload['manifest.lock'] = (
             f'manifest-schema=1\npackage={SDK}\npackage-version=0.1.0\nprofile={self.profile}\n'
-            f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n\n[files]\n{inventory}'
-        )
+            f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n\n{inventory_marker}\n{inventory}'
+        ).replace('\n', newline)
         path = Path(directory) / f'{SDK}-{self.profile}.zip'
         with zipfile.ZipFile(path, 'w') as archive:
             for name, data in payload.items():
@@ -53,18 +56,34 @@ class PackageValidation(unittest.TestCase):
 
     def test_versioned_package(self):
         with tempfile.TemporaryDirectory() as work:
-            path = self.write_fixture(work)
-            self.assertEqual(verify_package(path, '0.1.0', self.profile, False)['profile'], self.profile)
-            with self.assertRaisesRegex(ValueError, 'identity or version'):
-                verify_package(path, '0.2.0', self.profile, False)
+            for newline in ('\n', '\r\n'):
+                with self.subTest(newline=newline):
+                    path = self.write_fixture(work, newline=newline)
+                    self.assertEqual(verify_package(path, '0.1.0', self.profile, False)['profile'], self.profile)
+                    with self.assertRaisesRegex(ValueError, 'identity or version'):
+                        verify_package(path, '0.2.0', self.profile, False)
+
+    def test_reject_malformed_inventory(self):
+        with tempfile.TemporaryDirectory() as work:
+            for newline in ('\n', '\r\n'):
+                with self.subTest(newline=newline, problem='missing marker'):
+                    path = self.write_fixture(work, newline=newline, inventory_marker='[invalid]')
+                    with self.assertRaisesRegex(ValueError, 'Missing manifest file inventory'):
+                        verify_package(path, '0.1.0', self.profile, False)
+                with self.subTest(newline=newline, problem='invalid digest'):
+                    path = self.write_fixture(work, newline=newline, invalid_checksum=True)
+                    with self.assertRaisesRegex(ValueError, 'Invalid or repeated package checksum'):
+                        verify_package(path, '0.1.0', self.profile, False)
 
     def test_reject_weight_digest_and_path_mismatches(self):
         cases = [('weights', 'Bundled model weights'), ('mismatch', 'Package digest mismatch'),
                  ('unsafepath', 'Unsafe ZIP entry')]
         with tempfile.TemporaryDirectory() as work:
-            for flag, message in cases:
-                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, message):
-                    verify_package(self.write_fixture(work, **{flag: True}), '0.1.0', self.profile, False)
+            for newline in ('\n', '\r\n'):
+                for flag, message in cases:
+                    with self.subTest(newline=newline, flag=flag), self.assertRaisesRegex(ValueError, message):
+                        path = self.write_fixture(work, newline=newline, **{flag: True})
+                        verify_package(path, '0.1.0', self.profile, False)
 
     def test_release_requires_all_platform_and_source_assets(self):
         with tempfile.TemporaryDirectory() as work:
