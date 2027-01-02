@@ -20,6 +20,12 @@ ort-shared-runtime-sha256=@ort_shared_digest@
 sentencepiece-archive-sha256=@spm_archive_sha256@
 llama-archive-sha256=@llama_sha256@
 openvino-headers=@ai_openvino_headers@
+components=@ai_components@
+macos-deployment-target=@CMAKE_OSX_DEPLOYMENT_TARGET@
+onnx-whisper=@PLANB_WHISPER_HAS_ONNX@
+genai-runtime-version=@whisper_genai_runtime_version@
+genai-sdk-version=@whisper_genai_sdk_version@
+genai-tbb-version=@whisper_tbb_version@
 curl-version=@PLANB_MODEL_CURL_VERSION@
 curl-archive-sha256=@PLANB_MODEL_CURL_SHA256@
 whisper-cpp-mode=@PLANB_WHISPER_CPP_MODE@
@@ -29,6 +35,13 @@ whisper-genai=@PLANB_WHISPER_HAS_GENAI@
 whisper-json-archive-sha256=@whisper_json_digest@
 model-distribution=external
 ]=])
+if("@PLANB_WHISPER_CPP_MODE@" STREQUAL "shared")
+    if("@CMAKE_SYSTEM_NAME@" STREQUAL "Windows")
+        string(APPEND contents "whisper-cpp-runtime=@CMAKE_INSTALL_BINDIR@/@whisper_cpp_file@\n")
+    else()
+        string(APPEND contents "whisper-cpp-runtime=@CMAKE_INSTALL_LIBDIR@/@whisper_cpp_file@\n")
+    endif()
+endif()
 if(NOT "@ort_binary@" STREQUAL "")
     string(APPEND contents "ort-runtime=@ort_install_dir@/@ort_binary@\n")
     string(APPEND contents "ort-shared-runtime=@ort_install_dir@/@ort_shared_binary@\n")

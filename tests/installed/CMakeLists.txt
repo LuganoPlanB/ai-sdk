@@ -7,6 +7,9 @@ project(PlanBAIInstalledClients LANGUAGES C CXX)
 enable_testing()
 find_package(PlanBAI ${PLANB_PACKAGE_VERSION} EXACT CONFIG REQUIRED COMPONENTS Models
     PATHS "${PLANB_TEST_PREFIX}" NO_DEFAULT_PATH)
+if(TARGET openvino::genai OR TARGET TBB::tbb)
+    message(FATAL_ERROR "The Models component resolved speech dependencies")
+endif()
 add_executable(installed_models ../models.cpp)
 set_target_properties(installed_models PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(installed_models PRIVATE PlanB::Models)
@@ -52,11 +55,34 @@ add_test(NAME ai.installed-whisper-linkage COMMAND installed_whisper_linkage
     "${PlanBAI_Whisper_GenAI}" "${PlanBAI_Whisper_Cpp}"
     "${PlanBAI_Whisper_Metal}" "${PlanBAI_Whisper_Vulkan}" "${PlanBAI_Whisper_ONNX}")
 set_tests_properties(ai.installed-whisper-linkage PROPERTIES TIMEOUT 20)
+set(speech_tests ai.installed-whisper ai.installed-whisper-linkage)
+if(PLANB_TEST_CANDIDATE)
+    if(NOT PlanBAI_Whisper_Cpp)
+        message(FATAL_ERROR "The installed candidate requires whisper.cpp")
+    endif()
+    add_executable(installed_whisper_native ../whisper_linkage.cpp)
+    set_target_properties(installed_whisper_native PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_definitions(installed_whisper_native PRIVATE PLANB_TEST_SPEECH_ONLY)
+    target_link_libraries(installed_whisper_native PRIVATE PlanB::Whisper)
+    add_test(NAME ai.installed-whisper-native COMMAND installed_whisper_native
+        "${PlanBAI_Whisper_GenAI}" "${PlanBAI_Whisper_Cpp}"
+        "${PlanBAI_Whisper_Metal}" "${PlanBAI_Whisper_Vulkan}" "${PlanBAI_Whisper_ONNX}")
+    set_tests_properties(ai.installed-whisper-native PROPERTIES TIMEOUT 20)
+    list(APPEND speech_tests ai.installed-whisper-native)
+endif()
 if(WIN32 AND TARGET PlanB::WhisperCppPrivate)
-    foreach(test IN ITEMS ai.installed-whisper ai.installed-whisper-linkage)
+    foreach(test IN LISTS speech_tests)
         set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:PlanB::WhisperCppPrivate>")
     endforeach()
+    if(PLANB_TEST_CANDIDATE)
+        add_executable(installed_speech_origins speech_origins.cpp)
+        target_link_libraries(installed_speech_origins PRIVATE PlanB::Whisper)
+        add_test(NAME ai.installed-speech-origins COMMAND installed_speech_origins
+            "$<TARGET_FILE:PlanB::WhisperCppPrivate>" "${PLANB_TEST_GENAI_MODULES}")
+        set_tests_properties(ai.installed-speech-origins PROPERTIES TIMEOUT 20
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:PlanB::WhisperCppPrivate>")
+    endif()
 endif()
 if(TARGET PlanB::OpenVINO)
     find_package(PlanBAI ${PLANB_PACKAGE_VERSION} EXACT CONFIG REQUIRED COMPONENTS OpenVINO

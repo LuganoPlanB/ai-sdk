@@ -11,7 +11,7 @@ file(ARCHIVE_EXTRACT INPUT "${PLANB_WHISPER_CPP_ARCHIVE}" DESTINATION "${whisper
 set(PLANB_CPP_SOURCE "${whisper_cpp_vendor}/whisper.cpp-${whisper_cpp_revision}")
 set(PLANB_CPP_GPU "${PLANB_WHISPER_CPP_GPU}")
 if(PLANB_CPP_GPU STREQUAL "metal")
-    if(NOT APPLE)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         message(FATAL_ERROR "whisper.cpp Metal requires macOS")
     endif()
     set(PLANB_WHISPER_HAS_METAL ON)
@@ -19,6 +19,8 @@ elseif(PLANB_CPP_GPU STREQUAL "vulkan")
     if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MSVC) OR PLANB_AI_STATIC_MUSL)
         message(FATAL_ERROR "whisper.cpp Vulkan requires native Linux or Windows MSVC")
     endif()
+    find_package(Vulkan REQUIRED COMPONENTS glslc)
+    find_package(SPIRV-Headers CONFIG REQUIRED HINTS "$ENV{VULKAN_SDK}")
     set(PLANB_WHISPER_HAS_VULKAN ON)
 endif()
 
@@ -71,10 +73,12 @@ else()
     set(whisper_cpp_args "-DPLANB_CPP_SOURCE=${PLANB_CPP_SOURCE}" "-DPLANB_CPP_GPU=${PLANB_CPP_GPU}"
         "-DCMAKE_BUILD_TYPE=${whisper_cpp_config}"
         "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}" "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
         "-DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}"
         "-DCMAKE_CXX_COMPILER_LAUNCHER=${CMAKE_CXX_COMPILER_LAUNCHER}")
     foreach(setting IN ITEMS CMAKE_TOOLCHAIN_FILE CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET
-            CMAKE_OSX_SYSROOT CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_MAKE_PROGRAM Vulkan_ROOT)
+            CMAKE_OSX_SYSROOT CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_MAKE_PROGRAM Vulkan_ROOT
+            Vulkan_INCLUDE_DIR Vulkan_LIBRARY Vulkan_GLSLC_EXECUTABLE SPIRV-Headers_DIR)
         if(DEFINED ${setting})
             string(REPLACE ";" "|" setting_value "${${setting}}")
             list(APPEND whisper_cpp_args "-D${setting}=${setting_value}")

@@ -1,8 +1,11 @@
 // Copyright (C) 2026-2027 Denis Roio, Plan B foundation
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <planb/commands.h>
 #include <planb/whisper.hpp>
+
+#ifndef PLANB_TEST_SPEECH_ONLY
+#include <planb/commands.h>
+#endif
 
 #include <iostream>
 
@@ -37,10 +40,11 @@ int main(int argc, char** argv) {
         require(speech::available(speech::WhisperCppDevice::metal) == enabled(3), "wrong Metal capability");
         require(speech::available(speech::WhisperCppDevice::vulkan) == enabled(4), "wrong Vulkan capability");
         require(speech::available(speech::Backend::onnx) == enabled(5), "wrong ONNX capability");
-        // Force linkage of the real text and speech entry points. These exact
-        // invalid inputs fail before model resolution or initialization.
+#ifndef PLANB_TEST_SPEECH_ONLY
         require(planb_llm_query_parser_open(nullptr, nullptr, nullptr) == PLANB_LLM_INVALID_ARGUMENT,
             "text API invalid argument handling");
+#endif
+        // These exact invalid inputs fail before model resolution or initialization.
         require_refusal(speech::OpenVinoOptions{}, enabled(1) ? "runtime pins" : "does not include OpenVINO");
         require_refusal(speech::WhisperCppOptions{}, enabled(2) ? "local GGML file" : "device mode");
         require_refusal(speech::OnnxOptions{}, enabled(5) ? "absolute runtime" : "does not include ONNX");

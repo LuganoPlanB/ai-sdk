@@ -51,11 +51,19 @@ else()
     add_library(planb-whisper-cpp-private SHARED ../../src/whisper_cpp.cpp)
     target_compile_definitions(planb-whisper-cpp-private PRIVATE PLANB_WHISPER_CPP_SHARED)
     set_target_properties(planb-whisper-cpp-private PROPERTIES
+        INSTALL_NAME_DIR "@rpath"
+        BUILD_WITH_INSTALL_NAME_DIR ON
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out/$<CONFIG>"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out/$<CONFIG>"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/out/$<CONFIG>")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_options(planb-whisper-cpp-private PRIVATE "LINKER:--exclude-libs,ALL")
+    elseif(APPLE)
+        # GGML's embedded assembly also defines globals. Export only the bridge factory.
+        set(exports "${CMAKE_CURRENT_BINARY_DIR}/bridge.exports")
+        file(WRITE "${exports}" "__ZN5planb7whisper6detail16make_whisper_cppE*\n")
+        target_link_options(planb-whisper-cpp-private PRIVATE "LINKER:-exported_symbols_list,${exports}")
+        set_property(TARGET planb-whisper-cpp-private APPEND PROPERTY LINK_DEPENDS "${exports}")
     elseif(MSVC AND GGML_VULKAN)
         target_link_options(planb-whisper-cpp-private PRIVATE /DELAYLOAD:vulkan-1.dll)
         target_link_libraries(planb-whisper-cpp-private PRIVATE delayimp)

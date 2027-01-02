@@ -16,3 +16,39 @@ directories. Preserve separate compiled caches and distinguish cancellation
 during download from cancellation during synchronous runtime setup. Audio
 decoding, preprocessing and transcript output stay with Transcribe. This
 extraction moves no Transcribe code.
+
+## Candidate SDK components
+
+Use the native archive for the target ABI. A project can request the
+`Models`, `ONNX`, `OpenVINO`, `Whisper`, or `LLM` component through
+`find_package(PlanBAI CONFIG REQUIRED COMPONENTS …)` and link the
+matching `PlanB::` target. `PlanB::AI` remains the text target used by
+older clients. The model-only source profile uses
+`-DPLANB_AI_MODELS_ONLY=ON` and exports only model storage and its link
+dependencies. Both existing detail headers remain installed in complete SDKs.
+
+| Candidate profile | Speech in `PlanB::Whisper` | Other available components |
+| --- | --- | --- |
+| Windows x64 | whisper.cpp CPU and Vulkan, ONNX, OpenVINO GenAI | Models, ONNX, OpenVINO, LLM |
+| Native Linux x64 | whisper.cpp CPU and ONNX | Models, ONNX, OpenVINO, LLM |
+| Static Linux musl x64 | Static whisper.cpp CPU | Models, LLM query fallback |
+| macOS 15 arm64 and x86_64 | whisper.cpp CPU and Metal | Models, LLM query fallback |
+
+For Windows GenAI speech, point `OpenVINOGenAI_DIR`, `OpenVINO_DIR`,
+and `TBB_DIR` at the matching separately supplied OpenVINO GenAI
+2026.5.1.0, OpenVINO 2026.5.1 and oneTBB 2021.13.3 packages. Deploy
+their matching runtime files together according to the downstream packaging
+contract. The Vulkan loader and drivers come from the host. Vulkan remains
+an explicit source build option for native Linux when its Vulkan SDK and
+loader are available. macOS consumers need matching OpenSSL development
+libraries for Models. The musl profile requires static OpenSSL and a musl
+toolchain and rejects dynamic inference providers.
+
+Keep the private whisper.cpp DLL or dylib with the relocated application
+when using a shared speech profile. CMake consumers can locate it through
+`$<TARGET_FILE:PlanB::WhisperCppPrivate>`. For final macOS app deployment,
+the app must provide an rpath that resolves the companion's `@rpath` install
+name. The manifest inventories all SDK files, native runtime locations,
+component availability, speech capabilities and exact input pins. Installed
+model-free checks cover linking and loader origins with synthetic inputs.
+Real transcription and acceleration still require hardware qualification.

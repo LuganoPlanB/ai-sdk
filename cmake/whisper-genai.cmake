@@ -17,6 +17,8 @@ if(NOT IS_ABSOLUTE "${PLANB_WHISPER_GENAI_ROOT}" OR NOT PLANB_WHISPER_JSON_ARCHI
     message(FATAL_ERROR "GenAI Whisper needs the absolute SDK root and pinned JSON archive")
 endif()
 set(whisper_genai_cmake_dir "${PLANB_WHISPER_GENAI_ROOT}/runtime/cmake")
+set(whisper_genai_runtime_version 2026.5.1)
+set(whisper_genai_sdk_version 2026.5.1.0)
 set(OpenVINO_DIR "${whisper_genai_cmake_dir}")
 set(OpenVINOGenAI_DIR "${whisper_genai_cmake_dir}")
 set(TBB_DIR "${PLANB_WHISPER_GENAI_ROOT}/runtime/3rdparty/tbb/lib/cmake/TBB")
@@ -31,9 +33,9 @@ else()
 endif()
 find_package(TBB ${whisper_tbb_version} EXACT CONFIG REQUIRED COMPONENTS tbb
     PATHS "${TBB_DIR}" NO_DEFAULT_PATH)
-find_package(OpenVINO 2026.5.1 EXACT CONFIG REQUIRED COMPONENTS Runtime
+find_package(OpenVINO ${whisper_genai_runtime_version} EXACT CONFIG REQUIRED COMPONENTS Runtime
     PATHS "${OpenVINO_DIR}" NO_DEFAULT_PATH)
-find_package(OpenVINOGenAI 2026.5.1.0 EXACT CONFIG REQUIRED
+find_package(OpenVINOGenAI ${whisper_genai_sdk_version} EXACT CONFIG REQUIRED
     PATHS "${OpenVINOGenAI_DIR}" NO_DEFAULT_PATH)
 
 file(SHA256 "${PLANB_WHISPER_JSON_ARCHIVE}" whisper_json_digest)

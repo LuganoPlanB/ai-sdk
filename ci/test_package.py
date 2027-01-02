@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from ci.inputs import LLAMA
+from ci.inputs import LLAMA, WHISPER
 from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
 from ci.release import next_version, prepare_payload
 
@@ -32,13 +32,26 @@ class PackageValidation(unittest.TestCase):
     profile = 'linux-musl-x64'
 
     def write_fixture(self, directory, *, missing=None, weights=False, mismatch=False, unsafepath=False,
-                      newline='\n', inventory_marker='[files]', invalid_checksum=False):
+                      newline='\n', inventory_marker='[files]', invalid_checksum=False,
+                      static_speech=False, unexpected_file=None):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
         payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS, *DETAIL_HEADERS,
                    f'lib/lib{SDK}.a', 'lib/libplanb-models.a', 'lib/libplanb-model-http.a',
                    'lib/libplanb-whisper.a', f'{SHARE}/whisper.md',
                    f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE')}
         payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
+        speech = ''
+        if static_speech:
+            payload.update({f'lib/libplanb-speech-{dep}.a': b'fixture'
+                            for dep in ('whisper', 'ggml', 'ggml-base', 'ggml-cpu')})
+            payload['lib/libplanb-whisper-cpp-private.a'] = b'fixture'
+            payload[f'{SHARE}/whisper.cpp/LICENSE'] = b'fixture notice'
+            payload.update({f'{SHARE}/{name}.md': b'fixture documentation'
+                            for name in ('model-storage', 'command-filters', 'cpu-inference')})
+            speech = ('components=Models,Whisper,LLM\nonnx-whisper=OFF\nwhisper-genai=OFF\n'
+                      f'whisper-cpp-mode=static\nwhisper-cpp-archive-sha256={WHISPER[2]}\n')
+        if unexpected_file:
+            payload[unexpected_file] = b'unexpected'
         if missing:
             del payload[missing]
         if weights:
@@ -54,7 +67,7 @@ class PackageValidation(unittest.TestCase):
             f'manifest-schema=1\npackage={SDK}\npackage-version=0.1.0\nprofile={self.profile}\n'
             'curl-version=8.24.0\n'
             'curl-archive-sha256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174\n'
-            f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n\n{inventory_marker}\n{inventory}'
+            f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n{speech}\n{inventory_marker}\n{inventory}'
         ).replace('\n', newline)
         path = Path(directory) / f'{SDK}-{self.profile}.zip'
         with zipfile.ZipFile(path, 'w') as archive:
@@ -114,6 +127,18 @@ class PackageValidation(unittest.TestCase):
                 with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'Missing SDK library'):
                     path = self.write_fixture(work, missing=name)
                     verify_package(path, '0.1.0', self.profile, False)
+
+    def test_static_speech_candidate_requires_backend_and_exact_payload(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = self.write_fixture(work, static_speech=True)
+            self.assertEqual(verify_package(path, '0.1.0', self.profile, False, candidate=True)
+                             ['whisper-cpp-mode'], 'static')
+            path = self.write_fixture(work)
+            with self.assertRaisesRegex(ValueError, 'Incomplete speech package'):
+                verify_package(path, '0.1.0', self.profile, False, candidate=True)
+            path = self.write_fixture(work, static_speech=True, unexpected_file='share/.credentials')
+            with self.assertRaisesRegex(ValueError, 'Unexpected SDK payload'):
+                verify_package(path, '0.1.0', self.profile, False, candidate=True)
 
     def test_release_links_sdk_and_sentencepiece_sources(self):
         revision = 'a' * 40

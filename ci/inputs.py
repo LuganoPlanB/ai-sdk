@@ -27,6 +27,23 @@ OPENVINO = (
     'https://files.pythonhosted.org/packages/ae/4f/8f8da7581d2e96dff8f372cc5fc452799a407789e7a0922abf4e702a2896/openvino-2026.5.1-23908-cp312-cp312-win_amd64.whl',
     '4820625a8b4e1070738ada559b0007200e6942fd73694102cef897397a1aa969',
 )
+WHISPER = (
+    'whisper-96ec4d9.tar.gz',
+    'https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/96ec4d9823e9d0211944172da35f9f29134af990',
+    '4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7',
+)
+WHISPER_JSON = (
+    'json-v3.12.0.tar.gz',
+    'https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0',
+    '4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187',
+)
+GENAI_WINDOWS_NAME = 'openvino_genai_windows_2026.5.1.0_x86_64'
+GENAI_WINDOWS = (
+    f'{GENAI_WINDOWS_NAME}.zip',
+    'https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5.1/windows/'
+    f'{GENAI_WINDOWS_NAME}.zip',
+    '2b256746069443dacf4e90437ee824a6f0ae2a0ff691fefdda20f4df23aa3b64',
+)
 
 
 def sha256(path):
@@ -65,6 +82,22 @@ def provider_flags(root, windows):
                     archive.extract(entry, root)
         flags.append(f'-DPLANB_LLM_OPENVINO_HEADERS={root / "openvino/include"}')
     return flags
+
+
+def speech_flags(root, gpu, genai):
+    flags = [f'-DPLANB_WHISPER_CPP_ARCHIVE={download(root, WHISPER)}',
+             f'-DPLANB_WHISPER_CPP_GPU={gpu}', '-DPLANB_WHISPER_GENAI_ROOT=',
+             '-DPLANB_WHISPER_JSON_ARCHIVE=']
+    if not genai:
+        return flags, None
+    bundle = download(root, GENAI_WINDOWS)
+    with zipfile.ZipFile(bundle) as archive:
+        archive.extractall(root)
+    sdk = root / GENAI_WINDOWS_NAME
+    flags.extend([f'-DPLANB_WHISPER_GENAI_ROOT={sdk}',
+                  f'-DPLANB_WHISPER_JSON_ARCHIVE={download(root, WHISPER_JSON)}',
+                  f'-DPLANB_TEST_OPENVINO_GENAI_ARCHIVE={bundle}'])
+    return flags, sdk
 
 
 def model_flags(root):
