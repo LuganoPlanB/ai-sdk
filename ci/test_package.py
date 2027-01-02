@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 from ci.inputs import LLAMA, WHISPER
-from ci.native_consumer import isolated_native_tools
+from ci.native_consumer import isolated_native_tools, verify_relocated
 from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
 from ci.release import next_version, prepare_payload
 
@@ -33,6 +33,18 @@ class NativeConsumerEnvironment(unittest.TestCase):
                                                    genai / 'runtime/bin/intel64/Release',
                                                    genai / 'runtime/3rdparty/tbb/bin')),
         })
+
+    def test_windows_path_scan_reports_category_without_exposing_path(self):
+        windows = SimpleNamespace(name='nt')
+        with tempfile.TemporaryDirectory() as work:
+            prefix = Path(work)
+            producer = Path('D:/Producer/Build')
+            encoded_path = str(producer).lower().encode('utf-16le')
+            library = prefix / 'planb-whisper-cpp-private.dll'
+            library.write_bytes(b'\0' * (1024 * 1024 - 3) + encoded_path)
+            with patch('ci.native_consumer.os', windows), self.assertRaisesRegex(
+                    ValueError, r'^planb-whisper-cpp-private\.dll contains a producer path \(build, utf-16le\)$'):
+                verify_relocated(prefix, Path('D:/Repository'), producer, None)
 
 
 class ReleaseVersion(unittest.TestCase):

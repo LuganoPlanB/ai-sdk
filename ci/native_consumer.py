@@ -59,20 +59,25 @@ def isolated_native_tools(root, genai):
 
 
 def verify_relocated(prefix, source, work, genai):
-    paths = [source, work, *([genai] if genai else [])]
-    spellings = {text for path in paths for text in (path.as_posix(), str(path))}
-    encodings = ('utf-8', 'utf-16le') if os.name == 'nt' else ('utf-8',)
-    forbidden = [value.encode(encoding) for value in spellings for encoding in encodings]
-    width = max(map(len, forbidden))
+    paths = {'source': source, 'build': work}
+    if genai:
+        paths['external GenAI SDK'] = genai
+    windows = os.name == 'nt'
+    encodings = ('utf-8', 'utf-16le') if windows else ('utf-8',)
+    forbidden = [(kind, encoding, value.encode(encoding))
+                 for kind, path in paths.items() for value in {path.as_posix(), str(path)}
+                 for encoding in encodings]
+    width = max(len(value) for _, _, value in forbidden)
     for path in prefix.rglob('*'):
         if not path.is_file():
             continue
         with path.open('rb') as stream:
             tail = b''
             while block := stream.read(1024 * 1024):
-                data = tail + block
-                require(not any(value in data for value in forbidden),
-                        f'{path.relative_to(prefix)} contains a producer path')
+                data = tail + (block.lower() if windows else block)
+                for kind, encoding, value in forbidden:
+                    require((value.lower() if windows else value) not in data,
+                            f'{path.relative_to(prefix)} contains a producer path ({kind}, {encoding})')
                 tail = data[-width:]
 
 

@@ -13,7 +13,7 @@ if("@PLANB_WHISPER_CPP_MODE@" STREQUAL "shared" AND NOT TARGET PlanB::WhisperCpp
         set_property(TARGET PlanB::WhisperCppPrivate PROPERTY
             IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@whisper_cpp_file@")
         if(APPLE)
-            set_property(TARGET PlanB::WhisperCppPrivate PROPERTY IMPORTED_SONAME "@rpath/@whisper_cpp_file@")
+            set_property(TARGET PlanB::WhisperCppPrivate PROPERTY IMPORTED_SONAME "@whisper_cpp_install_name@")
         endif()
     endif()
 endif()
