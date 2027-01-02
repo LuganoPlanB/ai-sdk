@@ -6,6 +6,7 @@ project(planb-whisper-cpp-private LANGUAGES C CXX)
 if(PLANB_CPP_GPU STREQUAL "metal")
     enable_language(OBJC ASM)
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../ai-path-map.cmake")
 
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

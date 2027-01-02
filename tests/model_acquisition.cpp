@@ -138,7 +138,9 @@ bool readable(const Socket& socket, long milliseconds) {
     fd_set readers;
     FD_ZERO(&readers);
     FD_SET(socket.get(), &readers);
-    timeval timeout{milliseconds / 1000, (milliseconds % 1000) * 1000};
+    timeval timeout{};
+    timeout.tv_sec = milliseconds / 1000;
+    timeout.tv_usec = static_cast<decltype(timeout.tv_usec)>((milliseconds % 1000) * 1000);
 #ifdef _WIN32
     const int limit = 0;
 #else

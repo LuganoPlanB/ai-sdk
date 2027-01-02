@@ -5,6 +5,7 @@ cmake_minimum_required(VERSION 3.25)
 include(cmake/version.cmake)
 project(planb-ai-sdk VERSION ${PLANB_VERSION} DESCRIPTION "PlanB AI SDK" LANGUAGES C CXX)
 
+include(cmake/ai-path-map.cmake)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(CTest)

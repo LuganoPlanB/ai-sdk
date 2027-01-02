@@ -176,10 +176,7 @@ def main():
         if macos:
             common.extend([f'-DCMAKE_OSX_ARCHITECTURES={platform.machine()}',
                            '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', '-DOPENSSL_USE_STATIC_LIBS=TRUE'])
-        remap = '/pathmap:' if windows else '-ffile-prefix-map='
-        paths = ' '.join(f'"{remap}{path}={replacement}"'
-                         for path, replacement in ((work, '/build'), (SOURCE, '.')))
-        flags.extend([f'-DCMAKE_C_FLAGS={paths}', f'-DCMAKE_CXX_FLAGS={paths}'])
+        flags.append(f'-DPLANB_AI_PATH_MAP_ROOT:PATH={work}')
     build = work / 'sdk'
     run('cmake', '-S', SOURCE, '-B', build, *common, '-DCMAKE_INSTALL_LIBDIR=lib', *flags)
     run('cmake', '--build', build, '--parallel', '3', '--verbose')
