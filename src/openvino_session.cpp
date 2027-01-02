@@ -3,6 +3,7 @@
 
 #include "openvino_session.hpp"
 #include "models_internal.hpp"
+#include <planb/openvino.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -13,8 +14,10 @@
 #undef BOOLEAN
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace planb::llm::detail {
 namespace {
@@ -22,27 +25,27 @@ namespace {
 constexpr std::array<int64_t, 2> shape{1, openvino_tokens};
 
 struct RuntimeFile {
-    const wchar_t* name;
+    const char* name;
     uint64_t bytes;
     const char* sha256;
 };
 
 constexpr RuntimeFile runtime_files[]{
-    {L"openvino_c.dll", 234248, "f95eaeb91975599caab1f57dbb90754ac3a4b336d9002c0d227d07619f8532b5"},
-    {L"openvino.dll", 17079560, "d6e3dceec36ae7c9b99c27058b6397c890832f7208ca1a64de0774498d6e9e65"},
-    {L"openvino_onnx_frontend.dll", 5503752, "7585af3ea53ab2350285e344a93277b9d6d9ceb4f56d02faa7c317b0a5ab3431"},
-    {L"tbb12.dll", 337168, "a6a5587ce493df6174a61f16be52569548d0a054da2d0ab253e81eec14d596b9"},
-    {L"tbbbind_2_5.dll", 209160, "b583c485b67890c9a6f6440fb748599ebffb543e6821431feb6dbeeccf26af63"},
-    {L"tbbmalloc.dll", 119048, "3b4048491e1197ebe4f5f86ff56bd41e27592c8b5256a2de9a2b04e3c07f056c"},
-    {L"tbbmalloc_proxy.dll", 41744, "12d5ab4c5a4b93788850ae1194d8907fc572487e0f5ff0c4901bacea76fb6de6"},
+    {"openvino_c.dll", 234248, "f95eaeb91975599caab1f57dbb90754ac3a4b336d9002c0d227d07619f8532b5"},
+    {"openvino.dll", 17079560, "d6e3dceec36ae7c9b99c27058b6397c890832f7208ca1a64de0774498d6e9e65"},
+    {"openvino_onnx_frontend.dll", 5503752, "7585af3ea53ab2350285e344a93277b9d6d9ceb4f56d02faa7c317b0a5ab3431"},
+    {"tbb12.dll", 337168, "a6a5587ce493df6174a61f16be52569548d0a054da2d0ab253e81eec14d596b9"},
+    {"tbbbind_2_5.dll", 209160, "b583c485b67890c9a6f6440fb748599ebffb543e6821431feb6dbeeccf26af63"},
+    {"tbbmalloc.dll", 119048, "3b4048491e1197ebe4f5f86ff56bd41e27592c8b5256a2de9a2b04e3c07f056c"},
+    {"tbbmalloc_proxy.dll", 41744, "12d5ab4c5a4b93788850ae1194d8907fc572487e0f5ff0c4901bacea76fb6de6"},
 };
 constexpr RuntimeFile gpu_files[]{
-    {L"openvino_intel_gpu_plugin.dll", 34412808, "1e872c731caf31dcc6dbe3865497a4024cd04d606797fb4fa56e77e23dbb0cf6"},
+    {"openvino_intel_gpu_plugin.dll", 34412808, "1e872c731caf31dcc6dbe3865497a4024cd04d606797fb4fa56e77e23dbb0cf6"},
 };
 constexpr RuntimeFile npu_files[]{
-    {L"openvino_intel_npu_compiler_loader.dll", 576776, "a0c0759a4d9d4bb634684070376256bde0c0503f1a97d334a59cd596d79ba39a"},
-    {L"openvino_intel_npu_plugin.dll", 8856336, "b0c98247f25a31c0f893e0147606412ff533c99a2e6e84ade6a93484c1ece1a8"},
-    {L"openvino_intel_npu_vm_runtime.dll", 561928, "0febac4a5a37411100f3591a0bbb4fb3fffbf0b5f13c36cb73d3022a6f02d1d0"},
+    {"openvino_intel_npu_compiler_loader.dll", 576776, "a0c0759a4d9d4bb634684070376256bde0c0503f1a97d334a59cd596d79ba39a"},
+    {"openvino_intel_npu_plugin.dll", 8856336, "b0c98247f25a31c0f893e0147606412ff533c99a2e6e84ade6a93484c1ece1a8"},
+    {"openvino_intel_npu_vm_runtime.dll", 561928, "0febac4a5a37411100f3591a0bbb4fb3fffbf0b5f13c36cb73d3022a6f02d1d0"},
 };
 
 [[noreturn]] void unavailable() { throw InferenceError(PLANB_LLM_PROVIDER_UNAVAILABLE); }
@@ -98,24 +101,28 @@ struct Api {
 
 using Module = std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)>;
 
-Module open_runtime(const std::filesystem::path& path, bool npu, std::stop_token stop) {
+openvino::Runtime verify_runtime(const std::filesystem::path& path, bool npu, std::stop_token stop) {
     if (!path.is_absolute() || path.filename() != runtime_files[0].name)
         throw InferenceError(PLANB_LLM_INVALID_ARGUMENT);
-    const auto trusted = std::filesystem::canonical(path.parent_path());
-    const auto verify = [&](std::span<const RuntimeFile> files) {
-        for (const auto& file : files) {
-            const auto part = trusted / file.name;
-            if (std::filesystem::canonical(part) != part)
-                throw InferenceError(PLANB_LLM_INTEGRITY_ERROR);
-            verify_file(part, {"", file.bytes, file.sha256}, stop);
-        }
+    std::vector<ModelFile> pins;
+    const auto append = [&](std::span<const RuntimeFile> files) {
+        for (const auto& file : files)
+            pins.push_back({file.name, file.bytes, file.sha256});
     };
-    verify(runtime_files);
-    verify(npu ? std::span<const RuntimeFile>(npu_files) : std::span<const RuntimeFile>(gpu_files));
-    Module dll(LoadLibraryExW((trusted / path.filename()).c_str(), nullptr,
+    append(runtime_files);
+    append(npu ? std::span<const RuntimeFile>(npu_files) : std::span<const RuntimeFile>(gpu_files));
+    return openvino::Runtime({path.parent_path(), "openvino.dll", openvino_version, pins}, stop);
+}
+
+Module open_runtime(const openvino::Runtime& runtime, std::stop_token stop) {
+    check_stop(stop);
+    const auto library = runtime.origin().parent_path() / runtime_files[0].name;
+    Module dll(LoadLibraryExW(library.c_str(), nullptr,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32), &FreeLibrary);
     if (!dll)
         unavailable();
+    runtime.verify_loaded(true);
+    check_stop(stop);
     return dll;
 }
 
@@ -125,16 +132,6 @@ std::string port_name(const Api& api, ov_output_const_port_t* port) {
     const std::unique_ptr<char, decltype(api.ov_free)> owned(value, api.ov_free);
     check(result);
     return value ? value : "";
-}
-
-bool matches_device(std::string_view reported, std::string_view requested) {
-    if (reported == requested)
-        return true;
-    if (!reported.starts_with(requested))
-        return false;
-    reported.remove_prefix(requested.size());
-    return reported.size() > 1 && reported.front() == '.' &&
-           reported.substr(1).find_first_not_of("0123456789") == std::string_view::npos;
 }
 
 float half(uint16_t bits) {
@@ -162,14 +159,13 @@ struct OpenVinoSession::Impl {
     Impl(const std::filesystem::path& runtime, const std::filesystem::path& model_path,
          const ModelFile& model_pin, planb_llm_mode mode, bool embedding, std::stop_token stop)
         : npu(mode == PLANB_LLM_OPENVINO_NPU), embedding(embedding),
-          module(open_runtime(runtime, npu, stop)), api{module.get()},
+          runtime_lease(verify_runtime(runtime, npu, stop)), module(open_runtime(runtime_lease, stop)), api{module.get()},
           core(nullptr, api.ov_core_free), compiled(nullptr, api.ov_compiled_model_free) {
         ov_version_t version{};
         const auto version_status = api.ov_get_openvino_version(&version);
         const auto version_owner = std::unique_ptr<ov_version_t, decltype(api.ov_version_free)>(&version, api.ov_version_free);
         check(version_status);
-        if (!version.buildNumber || !std::string_view(version.buildNumber).starts_with(openvino_version))
-            unavailable();
+        runtime_lease.verify_build(version.buildNumber ? version.buildNumber : "");
         ov_core_t* raw_core = nullptr;
         check(api.ov_core_create(&raw_core));
         core.reset(raw_core);
@@ -217,19 +213,35 @@ struct OpenVinoSession::Impl {
         check(api.ov_model_reshape_by_port_indexes(model.get(), indexes, shapes, count));
         check_stop(stop);
 
-        const char* device = npu ? "NPU" : "GPU";
-        const ov_property_t properties[]{
-            {"CACHE_DIR", ""}, {"NPU_COMPILER_TYPE", "DRIVER"}, {"NPU_BYPASS_UMD_CACHING", "YES"},
-        };
-        ov_compiled_model_t* raw_compiled = nullptr;
-        check(api.ov_core_compile_model_props(core.get(), model.get(), device, npu ? 3 : 1,
-                                              properties, &raw_compiled));
-        compiled.reset(raw_compiled);
-        check_stop(stop);
-        char* reported = nullptr;
-        const auto status = api.ov_compiled_model_get_property(compiled.get(), "EXECUTION_DEVICES", &reported);
-        const std::unique_ptr<char, decltype(api.ov_free)> reported_owner(reported, api.ov_free);
-        if (status != OK || !reported || !matches_device(reported, device))
+        const std::string_view device = npu ? "NPU" : "GPU";
+        const std::array requested{device};
+        const auto selection = openvino::select({.requested = requested, .rank_gpu_adapters = false,
+            .static_pipeline = false, .retry_cpu_without_static = false},
+            [&](std::stop_token) {
+                // Check the single pinned plugin through the compile attempt.
+                // Enumerating every C runtime plugin could load unpinned DLLs.
+                return std::vector<openvino::Device>{{std::string(device)}};
+            },
+            [&](const openvino::Attempt& attempt, std::stop_token) {
+                const ov_property_t properties[]{
+                    {"CACHE_DIR", ""}, {"NPU_COMPILER_TYPE", "DRIVER"}, {"NPU_BYPASS_UMD_CACHING", "YES"},
+                };
+                ov_compiled_model_t* raw_compiled = nullptr;
+                const auto status = api.ov_core_compile_model_props(core.get(), model.get(), attempt.target.c_str(),
+                    npu ? 3 : 1, properties, &raw_compiled);
+                OvHandle<ov_compiled_model_t> owner(raw_compiled, api.ov_compiled_model_free);
+                runtime_lease.verify_loaded(true);
+                if (status != OK || !owner)
+                    return openvino::AttemptResult{openvino::AttemptStatus::initialization_failed, {}};
+                char* reported = nullptr;
+                const auto property = api.ov_compiled_model_get_property(owner.get(), "EXECUTION_DEVICES", &reported);
+                const std::unique_ptr<char, decltype(api.ov_free)> reported_owner(reported, api.ov_free);
+                if (property != OK || !reported || !openvino::matches_device(reported, device))
+                    return openvino::AttemptResult{openvino::AttemptStatus::initialization_failed, {}};
+                compiled = std::move(owner);
+                return openvino::AttemptResult{openvino::AttemptStatus::selected, {reported}};
+            }, stop);
+        if (selection.selected.empty())
             unavailable();
 
         check(api.ov_compiled_model_outputs_size(compiled.get(), &count));
@@ -301,6 +313,7 @@ struct OpenVinoSession::Impl {
 
     bool npu;
     bool embedding;
+    openvino::Runtime runtime_lease;
     Module module;
     Api api;
     OvHandle<ov_core_t> core;
@@ -312,7 +325,11 @@ struct OpenVinoSession::Impl {
 
 OpenVinoSession::OpenVinoSession(const std::filesystem::path& runtime, const std::filesystem::path& model,
     const ModelFile& model_pin, planb_llm_mode mode, bool embedding, std::stop_token stop)
-    : data_(std::make_unique<Impl>(runtime, model, model_pin, mode, embedding, stop)) {}
+try : data_(std::make_unique<Impl>(runtime, model, model_pin, mode, embedding, stop)) {
+} catch (const openvino::RuntimeError& error) {
+    throw InferenceError(error.failure() == openvino::RuntimeFailure::integrity ? PLANB_LLM_INTEGRITY_ERROR :
+        PLANB_LLM_PROVIDER_UNAVAILABLE);
+}
 
 OpenVinoSession::~OpenVinoSession() = default;
 

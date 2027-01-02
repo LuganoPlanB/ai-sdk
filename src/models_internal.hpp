@@ -11,6 +11,7 @@ inline constexpr char registry_selections_folder[] = ".planb-selections";
 
 [[nodiscard]] std::string environment_value(const Environment& environment, std::string_view name);
 [[nodiscard]] std::filesystem::path utf8_path(std::string_view value);
+[[nodiscard]] bool portable_model_path(std::string_view value);
 void validate_manifest(const ModelManifest& manifest);
 [[nodiscard]] bool inside(const std::filesystem::path& parent, const std::filesystem::path& path);
 [[nodiscard]] std::filesystem::path absolute_location(const std::filesystem::path& path);

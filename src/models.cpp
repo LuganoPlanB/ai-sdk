@@ -375,6 +375,10 @@ fs::path utf8_path(std::string_view value) {
     return fs::path(std::u8string(value.begin(), value.end()));
 }
 
+bool portable_model_path(std::string_view value) {
+    return portable_path(value);
+}
+
 void validate_manifest(const ModelManifest& manifest) {
     if (!valid_repository(manifest.repository) || !hexadecimal(manifest.revision, 40) ||
         manifest.files.empty())

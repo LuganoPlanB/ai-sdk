@@ -69,6 +69,9 @@ def verify_package(path, version, profile, providers):
         windows = profile == 'windows-x64'
         libraries = {f'lib/{name}.lib' if windows else f'lib/lib{name}.a'
                      for name in (SDK, 'planb-models', 'planb-model-http')}
+        openvino = profile != 'linux-musl-x64'
+        if openvino:
+            libraries.add('lib/planb-openvino.lib' if windows else 'lib/libplanb-openvino.a')
         required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE',
                     *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
         require(required.union(libraries) <= names, 'Missing SDK library, CMake files, headers or notices')
@@ -77,7 +80,11 @@ def verify_package(path, version, profile, providers):
                 'Wrong model transport source pin')
         forbidden = ('ffssw', 'planbsearch', 'planb-search', 'recoll')
         require(not any(term in name.lower() for term in forbidden for name in names), 'Search dependency in AI package')
-        require({name for name in names if name.startswith('include/')} == PUBLIC_HEADERS | DETAIL_HEADERS, 'Unexpected SDK header')
+        provider_headers = {'include/planb/onnx.hpp'} if providers else set()
+        if openvino:
+            provider_headers.add('include/planb/openvino.hpp')
+        require({name for name in names if name.startswith('include/')} ==
+                PUBLIC_HEADERS | DETAIL_HEADERS | provider_headers, 'Unexpected SDK header')
         license_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes().replace(b'\r\n', b'\n')
         require(archive.read(f'{SHARE}/LICENSE').replace(b'\r\n', b'\n') == license_bytes, 'Wrong SDK license')
         if providers:
@@ -98,7 +105,8 @@ def verify_package(path, version, profile, providers):
                        'sentencepiece/LICENSE', *(f'sentencepiece/{name}/LICENSE' for name in
                             ('absl', 'darts_clone', 'esaxx', 'protobuf-lite'))}
             require({f'{SHARE}/{notice}' for notice in notices} <= names, 'Missing provider notices')
-            dependencies = ('planb-llama', 'planb-ggml', 'planb-ggml-base', 'planb-ggml-cpu', f'{SDK}-tokenizer')
+            dependencies = ('planb-onnx', 'planb-llama', 'planb-ggml', 'planb-ggml-base', 'planb-ggml-cpu',
+                            f'{SDK}-tokenizer')
             require({f'lib/{dep}.lib' if windows else f'lib/lib{dep}.a' for dep in dependencies} <= names,
                     'Incomplete static provider link dependencies')
         else:

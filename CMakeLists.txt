@@ -25,6 +25,10 @@ endif()
 
 include(cmake/models.cmake)
 if(NOT PLANB_AI_MODELS_ONLY)
+    if(NOT PLANB_AI_STATIC_MUSL)
+        include(cmake/openvino.cmake)
+    endif()
+    include(cmake/onnx.cmake)
     include(cmake/llm.cmake)
 endif()
 

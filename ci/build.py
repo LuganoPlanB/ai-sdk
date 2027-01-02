@@ -62,6 +62,7 @@ def check_package(archive, work, profile, version, providers, common):
         options = [f'-DPLANB_PACKAGE_VERSION={version}', f'-DPLANB_TEST_PREFIX={relocated}']
         if providers:
             options.append(f'-DPLANB_TEST_AI_RUNTIME={relocated / metadata["ort-runtime"]}')
+            options.append('-DPLANB_TEST_AI_ONNX_TEXT=ON')
         run('cmake', '-S', fixtures / 'installed', '-B', build, *common, *options)
         run('cmake', '--build', build, '--parallel', '3', '--verbose')
         run('ctest', '--test-dir', build, '--no-tests=error', '--output-on-failure',

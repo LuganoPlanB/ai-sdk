@@ -27,7 +27,7 @@ jobs:
   windows-extracted:
     needs: release-checks
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,7 +46,7 @@ jobs:
           }
           $testedTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $expectedTree = '9f4571b545e46830c82085d4de2ed78d21c58e01'
+          $expectedTree = '94e960e52b5ad050e11b47b68b74d39a526fce79'
           $candidateIndex = Join-Path $env:RUNNER_TEMP ("transcribe-sdk-" + [guid]::NewGuid() + ".index")
           $previousIndex = $env:GIT_INDEX_FILE
           try {
@@ -93,7 +93,29 @@ jobs:
             sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           } | ConvertTo-Json | Set-Content -LiteralPath "$root/evidence/identity.json" -Encoding utf8
 
-      - name: Compile and run relocated x64 clients with Python absent from PATH
+      - name: Verify the pinned Windows GenAI bundle
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted'
+          $archive = Join-Path $root 'openvino_genai_windows_2026.5.1.0_x86_64.zip'
+          $uri = 'https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5.1/windows/openvino_genai_windows_2026.5.1.0_x86_64.zip'
+          $expected = '2b256746069443dacf4e90437ee824a6f0ae2a0ff691fefdda20f4df23aa3b64'
+          Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $archive -TimeoutSec 300 -ErrorAction Stop
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne $expected) {
+            throw 'Windows GenAI bundle failed its pinned SHA-256 verification.'
+          }
+          @{
+            revision = $env:GITHUB_SHA
+            run = $env:GITHUB_RUN_ID
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            archive = Split-Path -Leaf $archive
+            sha256 = $digest
+            openvino = '2026.5.1'
+            genai = '2026.5.1.0'
+          } | ConvertTo-Json | Set-Content -LiteralPath "$root/evidence/genai-bundle.json" -Encoding utf8
+
+      - name: Compile and run relocated x64 clients and the isolated GenAI probe without Python
         shell: cmd
         working-directory: ${{ runner.temp }}
         run: |
@@ -115,18 +137,26 @@ jobs:
             where.exe /q %%i && (echo Unexpected Python executable on the consumer PATH: %%i & exit /b 1)
           )
           echo Python interpreter and launcher are absent from the consumer PATH.
-          "%SDK_CMAKE%" -S fixtures\installed -B consumer -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release "-DPLANB_PACKAGE_VERSION=0.3.0" "-DPLANB_TEST_PREFIX=%ROOT%\relocated" "-DPLANB_TEST_AI_RUNTIME=%ROOT%\relocated\bin\onnxruntime.dll" || exit /b 1
+          "%SDK_CMAKE%" -S fixtures\installed -B consumer -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release "-DPLANB_PACKAGE_VERSION=0.3.0" "-DPLANB_TEST_PREFIX=%ROOT%\relocated" "-DPLANB_TEST_AI_RUNTIME=%ROOT%\relocated\bin\onnxruntime.dll" -DPLANB_TEST_AI_ONNX_TEXT=ON || exit /b 1
           "%SDK_CMAKE%" --build consumer --parallel 2 --verbose || exit /b 1
           dumpbin.exe /DEPENDENTS consumer\installed_models.exe > evidence\models-dependencies.txt || exit /b 1
           "%SDK_CTEST%" --test-dir consumer --no-tests=error --output-on-failure --output-junit "%ROOT%\evidence\consumer.xml" || exit /b 1
 
-      - name: Check the installed test inventory
+          set "PROBE=%RUNNER_TEMP%\ov3"
+          "%SDK_CMAKE%" -S "%GITHUB_WORKSPACE%" -B "%PROBE%" -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release -DPLANB_VERSION=0.3.0 "-DPLANB_AI_SOURCE_REVISION=%GITHUB_SHA%" -DBUILD_TESTING=ON "-DPLANB_TEST_OPENVINO_GENAI_ARCHIVE=%ROOT%\openvino_genai_windows_2026.5.1.0_x86_64.zip" || exit /b 1
+          "%SDK_CMAKE%" --build "%PROBE%" --target planb_genai_probe --parallel 2 --verbose || exit /b 1
+          dumpbin.exe /DEPENDENTS "%PROBE%\planb_genai_probe.exe" > evidence\genai-dependencies.txt || exit /b 1
+          "%SDK_CTEST%" --test-dir "%PROBE%" -C Release --no-tests=error --output-on-failure --verbose -R "^openvino[.]genai-isolated-probe$" --output-junit "%ROOT%\evidence\genai.xml" || exit /b 1
+
+      - name: Check the installed and isolated test inventories
         shell: pwsh
         run: |
           $path = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted/evidence/consumer.xml'
           [xml] $result = Get-Content -LiteralPath $path -Raw
           $expected = @(
-            'ai.distribution-missing-model', 'ai.installed-c', 'ai.installed-command-fallback',
+            'ai.distribution-missing-model', 'ai.distribution-onnx-external',
+            'ai.distribution-onnx-tensors', 'ai.distribution-openvino-selection',
+            'ai.installed-c', 'ai.installed-command-fallback',
             'ai.installed-detail', 'ai.installed-import', 'ai.installed-legacy-export',
             'ai.installed-resolver', 'ai.installed-siblings'
           )
@@ -139,6 +169,20 @@ jobs:
             throw 'An installed test failed, errored, or was skipped.'
           }
           Write-Host "Passed all $($cases.Count) installed test identities."
+
+          $root = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted'
+          [xml] $probe = Get-Content -LiteralPath "$root/evidence/genai.xml" -Raw
+          $probeCases = @($probe.testsuite.testcase)
+          if ($probeCases.Count -ne 1 -or $probeCases[0].name -cne 'openvino.genai-isolated-probe' -or
+              $probeCases[0].status -ne 'run' -or $probeCases[0].SelectSingleNode('failure|error|skipped')) {
+            throw 'The isolated Release GenAI probe did not pass exactly one test.'
+          }
+          $imports = Get-Content -LiteralPath "$root/evidence/genai-dependencies.txt" -Raw
+          if ($imports -notmatch '(?im)^\s+openvino_genai\.dll\s*$' -or
+              $imports -notmatch '(?im)^\s+openvino\.dll\s*$' -or
+              $imports -match '(?im)^\s+(openvino_c|onnxruntime)\.dll\s*$') {
+            throw 'The isolated GenAI probe has unexpected runtime imports.'
+          }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

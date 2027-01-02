@@ -242,7 +242,7 @@ planb_llm_status planb_llm_embed(const planb_llm_embedder* embedder, const planb
             auto tokens = embedder->tokenizer.batch(input, stop);
             const auto prediction = embedder->ort->run(tokens, "last_hidden_state", stop);
             const std::array<int64_t, 3> shape{tokens.shape[0], tokens.shape[1], PLANB_LLM_EMBEDDING_DIMENSIONS};
-            pool_e5(tokens, embedder->ort->output(*prediction, shape), vectors, stop);
+            pool_e5(tokens, embedder->ort->output(prediction, shape), vectors, stop);
         }
         planb::llm::detail::check_stop(stop);
         std::ranges::copy(vectors, output);
