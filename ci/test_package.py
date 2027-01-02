@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 from ci.inputs import LLAMA, WHISPER
-from ci.native_consumer import isolated_native_tools, verify_relocated
+from ci.native_consumer import isolated_native_tools, pe_imports, pe_named_exports, verify_relocated
 from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
 from ci.release import next_version, prepare_payload
 
@@ -45,6 +45,25 @@ class NativeConsumerEnvironment(unittest.TestCase):
             with patch('ci.native_consumer.os', windows), self.assertRaisesRegex(
                     ValueError, r'^planb-whisper-cpp-private\.dll contains a producer path \(build, utf-16le\)$'):
                 verify_relocated(prefix, Path('D:/Repository'), producer, None)
+
+
+class PEDependencyAudit(unittest.TestCase):
+    def test_imports_keep_direct_and_delay_loaded_dlls_separate(self):
+        output = ('Dump of file D:\\build\\planb-whisper-cpp-private.dll\r\n\r\n'
+                  '  Image has the following dependencies:\r\n\r\n'
+                  '    KERNEL32.dll\r\n\r\n'
+                  '  Image has the following delay load dependencies:\r\n\r\n'
+                  '    Vulkan-1.DLL\r\n\r\n  Summary\r\n')
+        self.assertEqual(pe_imports(output), ({'kernel32.dll'}, {'vulkan-1.dll'}))
+
+    def test_exports_include_decorated_factory_and_reject_unrecognized_entries(self):
+        output = ('           1 number of functions\r\n'
+                  '           1 number of names\r\n\r\n'
+                  '    ordinal hint RVA      name\r\n\r\n'
+                  '          1    0 00009550 ?make_whisper_cpp@detail@whisper@planb@@\r\n')
+        self.assertEqual(pe_named_exports(output), ['?make_whisper_cpp@detail@whisper@planb@@'])
+        with self.assertRaisesRegex(ValueError, 'unnamed or unrecognized'):
+            pe_named_exports(output.replace('1 number of functions', '2 number of functions'))
 
 
 class ReleaseVersion(unittest.TestCase):

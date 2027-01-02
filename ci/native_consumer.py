@@ -100,6 +100,30 @@ def verify_inventory(profile, report):
             'Unexpected installed consumer inventory or unsuccessful test')
 
 
+def pe_imports(output):
+    direct, delayed = set(), set()
+    imports = None
+    for line in output.splitlines():
+        value = line.strip().lower()
+        if value == 'image has the following dependencies:':
+            imports = direct
+        elif value == 'image has the following delay load dependencies:':
+            imports = delayed
+        elif value == 'summary':
+            break
+        elif imports is not None and re.fullmatch(r'[^\s]+\.dll', value):
+            imports.add(value)
+    return direct, delayed
+
+
+def pe_named_exports(output):
+    symbols = re.findall(r'^[ \t]*\d+[ \t]+[0-9A-Fa-f]+[ \t]+[0-9A-Fa-f]+[ \t]+(\S+)', output, re.M)
+    function_count = re.search(r'^\s*(\d+) number of functions\s*$', output, re.M)
+    require(function_count and int(function_count.group(1)) == len(symbols),
+            'DUMPBIN reported unnamed or unrecognized exports')
+    return symbols
+
+
 def check_native_links(profile, prefix, build, metadata, report, work, native_env):
     verify_inventory(profile, report)
     windows = profile == 'windows-x64'
@@ -108,10 +132,10 @@ def check_native_links(profile, prefix, build, metadata, report, work, native_en
     suffix = '.exe' if windows else ''
     isolated = ('installed_models', 'installed_llm_c', 'installed_commands', 'installed_detail',
                 'legacy/installed_legacy_ai', 'legacy/installed_llm')
-    speech = ('installed_whisper_native', 'installed_whisper_linkage')
+    speech = ('installed_whisper_native', 'installed_whisper_linkage',
+              *(('installed_speech_origins',) if windows else ()))
     extensions = ('openvino_distribution', 'onnx_distribution', 'cpu_distribution') if not (macos or musl) else ()
-    clients = (*isolated, *speech, 'installed_whisper', *extensions,
-               *(('installed_speech_origins',) if windows else ()))
+    clients = (*isolated, *speech, 'installed_whisper', *extensions)
     with (work / 'native-links.log').open('w', encoding='utf-8') as log:
         def inspect(*args, env=None):
             print('+', *args, file=log, flush=True)
@@ -125,7 +149,7 @@ def check_native_links(profile, prefix, build, metadata, report, work, native_en
             if windows:
                 require(re.search(r'(?im)^\s+8664 machine \(x64\)', inspect('dumpbin', '/HEADERS', path)),
                         f'{path.name} is not x64 PE')
-                return inspect('dumpbin', '/DEPENDENTS', path).split('Summary', 1)[0].splitlines()[4:]
+                return inspect('dumpbin', '/DEPENDENTS', path).splitlines()
             if macos:
                 require(inspect('lipo', '-archs', path).strip() == profile.removeprefix('macos-'),
                         f'{path.name} does not match the candidate architecture')
@@ -139,13 +163,22 @@ def check_native_links(profile, prefix, build, metadata, report, work, native_en
         runtime = metadata.get('whisper-cpp-runtime')
         for client in clients:
             binary = build / f'{client}{suffix}'
-            dependencies = '\n'.join(binary_info(binary)).lower()
+            binary_dependencies = '\n'.join(binary_info(binary))
+            if windows:
+                direct, delayed = pe_imports(binary_dependencies)
+                require(direct, f'{client} has no recognized direct PE dependencies')
+                dependencies = '\n'.join(direct | delayed)
+            else:
+                dependencies = binary_dependencies.lower()
             if client in isolated:
                 require(not re.search(r'openvino|planb-whisper|onnxruntime|tbb|vulkan|metal.framework',
                                       dependencies), f'{client} imported an inference runtime')
             elif client in speech and runtime:
                 require(Path(runtime).name.lower() in dependencies, f'{client} did not link the speech bridge')
-                if not (windows or macos):
+                if windows:
+                    require({Path(runtime).name.lower(), 'openvino_genai.dll', 'openvino.dll'} <= direct,
+                            f'{client} did not directly import the native speech DLLs')
+                elif not macos:
                     linked = inspect(executable('ldd'), binary, env=native_env)
                     require(str(prefix / runtime) in linked and 'not found' not in linked,
                             f'{client} did not resolve the relocated native speech bridge')
@@ -158,8 +191,9 @@ def check_native_links(profile, prefix, build, metadata, report, work, native_en
             dependencies = '\n'.join(binary_info(bridge))
             if windows:
                 exports = inspect('dumpbin', '/EXPORTS', bridge)
-                symbols = re.findall(r'^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)', exports, re.M)
-                require(re.search(r'delay load dependencies:[\s\S]+\bvulkan-1\.dll\b', dependencies, re.I),
+                symbols = pe_named_exports(exports)
+                direct, delayed = pe_imports(dependencies)
+                require(direct and 'vulkan-1.dll' in delayed and 'vulkan-1.dll' not in direct,
                         'The Windows speech bridge must delay Vulkan loader imports')
             elif macos:
                 symbols = inspect('nm', '-gUj', bridge).splitlines()
