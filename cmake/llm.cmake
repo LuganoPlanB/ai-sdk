@@ -28,6 +28,8 @@ include(cmake/llm-botpsy.cmake)
 install(TARGETS planb-ai-sdk EXPORT PlanBAITargets)
 install(FILES include/planb/models.hpp include/planb/llm.h include/planb/llm.hpp include/planb/commands.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/planb")
+install(FILES src/llm_internal.hpp src/models_internal.hpp
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/planb/detail")
 install(FILES docs/model-storage.md docs/cpu-inference.md docs/command-filters.md docs/provenance.md
     DESTINATION "${CMAKE_INSTALL_DATADIR}/planb-ai-sdk")
 install(EXPORT PlanBAITargets NAMESPACE PlanB:: DESTINATION "${llm_package_dir}")

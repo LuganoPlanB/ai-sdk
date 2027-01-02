@@ -5,9 +5,11 @@ from hashlib import sha256
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
-from ci.package import PACKAGE_FILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
+from ci.inputs import LLAMA
+from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
 from ci.release import next_version, prepare_payload
 
 
@@ -29,12 +31,14 @@ class ReleaseVersion(unittest.TestCase):
 class PackageValidation(unittest.TestCase):
     profile = 'linux-musl-x64'
 
-    def write_fixture(self, directory, *, weights=False, mismatch=False, unsafepath=False,
+    def write_fixture(self, directory, *, missing=None, weights=False, mismatch=False, unsafepath=False,
                       newline='\n', inventory_marker='[files]', invalid_checksum=False):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
-        payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS,
+        payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS, *DETAIL_HEADERS,
                    f'lib/lib{SDK}.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
         payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
+        if missing:
+            del payload[missing]
         if weights:
             payload['share/fixture.onnx'] = b'fixture weight name'
         if unsafepath:
@@ -85,8 +89,30 @@ class PackageValidation(unittest.TestCase):
                         path = self.write_fixture(work, newline=newline, **{flag: True})
                         verify_package(path, '0.1.0', self.profile, False)
 
+    def test_both_detail_headers_required(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name in ('llm_internal.hpp', 'models_internal.hpp'):
+                with self.subTest(header=name):
+                    path = self.write_fixture(work, missing=f'include/planb/detail/{name}')
+                    with self.assertRaisesRegex(ValueError, 'Missing SDK'):
+                        verify_package(path, '0.1.0', self.profile, False)
+
+    def test_release_links_sdk_and_sentencepiece_sources(self):
+        revision = 'a' * 40
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            expected = {f'{SDK}-{profile}.zip' for profile in PROFILES} | {LLAMA[0]}
+            for name in expected:
+                (root / name).touch()
+            with patch('ci.release.verify_package', return_value={'source-revision': revision}), \
+                    patch('ci.release.sha256', return_value=LLAMA[2]):
+                prepare_payload(root, '0.2.0', revision)
+            self.assertEqual({p.name for p in root.iterdir()}, expected | {'SHA256SUMS'})
+            self.assertEqual((root / 'SHA256SUMS').read_text().splitlines(),
+                             [f'{LLAMA[2]}  {name}' for name in sorted(expected)])
+
     def test_release_requires_all_platform_and_source_assets(self):
         with tempfile.TemporaryDirectory() as work:
             self.write_fixture(work)
             with self.assertRaisesRegex(ValueError, 'missing release asset'):
-                prepare_payload(Path(work), '0.1.0', '0' * 40, Path.cwd())
+                prepare_payload(Path(work), '0.1.0', '0' * 40)

@@ -14,6 +14,7 @@ PROFILES = ('windows-x64', 'linux-native-x64', 'linux-musl-x64')
 SDK = 'planb-ai-sdk'
 SHARE = f'share/{SDK}'
 PUBLIC_HEADERS = {f'include/planb/{name}' for name in ('commands.h', 'llm.h', 'llm.hpp', 'models.hpp')}
+DETAIL_HEADERS = {f'include/planb/detail/{name}' for name in ('llm_internal.hpp', 'models_internal.hpp')}
 PACKAGE_FILES = {f'lib/cmake/PlanBAI/{name}.cmake' for name in
                  ('PlanBAIConfig', 'PlanBAIConfigVersion', 'PlanBAITargets', 'PlanBAITargets-release')}
 WEIGHT_SUFFIXES = {'.bin', '.ggml', '.gguf', '.model', '.onnx', '.pt', '.pth', '.safetensors', '.tflite'}
@@ -67,11 +68,11 @@ def verify_package(path, version, profile, providers):
 
         windows = profile == 'windows-x64'
         libraries = {f'lib/{SDK}.lib' if windows else f'lib/lib{SDK}.a'}
-        required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', *PUBLIC_HEADERS, *PACKAGE_FILES}
+        required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
         require(required.union(libraries) <= names, 'Missing SDK library, CMake files, headers or notices')
         forbidden = ('ffssw', 'planbsearch', 'planb-search', 'recoll')
         require(not any(term in name.lower() for term in forbidden for name in names), 'Search dependency in AI package')
-        require({name for name in names if name.startswith('include/')} == PUBLIC_HEADERS, 'Unexpected SDK header')
+        require({name for name in names if name.startswith('include/')} == PUBLIC_HEADERS | DETAIL_HEADERS, 'Unexpected SDK header')
         license_bytes = (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes().replace(b'\r\n', b'\n')
         require(archive.read(f'{SHARE}/LICENSE').replace(b'\r\n', b'\n') == license_bytes, 'Wrong SDK license')
         if providers:

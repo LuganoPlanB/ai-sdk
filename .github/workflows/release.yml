@@ -58,7 +58,7 @@ jobs:
           pattern: assets-*
           merge-multiple: true
           path: dist
-      - name: Verify the release matrix and include corresponding sources
+      - name: Verify SDK packages and llama.cpp source
         run: python3 -B -m ci.release --revision "$GITHUB_SHA" --version "$VERSION" --dist dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -74,7 +74,8 @@ jobs:
             echo "Release or tag already exists for $tag" >&2
             exit 1
           fi
-          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "PlanB AI SDK $tag" --generate-notes
+          sources="[SDK source](https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.tar.gz) · [SentencePiece 0.2.1 source](https://files.pythonhosted.org/packages/source/s/sentencepiece/sentencepiece-0.2.1.tar.gz) · [Build instructions](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/releases.md)"
+          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "PlanB AI SDK $tag" --notes "$sources" --generate-notes
           uploaded=$(mktemp -d)
           gh release download "$tag" --dir "$uploaded" --pattern '*'
           cmp dist/SHA256SUMS "$uploaded/SHA256SUMS"

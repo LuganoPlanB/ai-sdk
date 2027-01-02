@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from .inputs import LLAMA, SENTENCEPIECE, sha256
+from .inputs import LLAMA, sha256
 from .package import PROFILES, SDK, require, verify_package
 
 
@@ -52,21 +52,16 @@ def version_for(repository, revision):
     return next_version(last, (message.strip() for message in messages))
 
 
-def prepare_payload(root, version, revision, repository):
+def prepare_payload(root, version, revision):
     root = root.resolve()
     archives = {profile: root / f'{SDK}-{profile}.zip' for profile in PROFILES}
-    source_inputs = (LLAMA, SENTENCEPIECE)
-    expected = {path.name for path in archives.values()} | {pin[0] for pin in source_inputs}
+    expected = {path.name for path in archives.values()} | {LLAMA[0]}
     require({path.name for path in root.iterdir()} == expected, 'Unexpected or missing release asset')
     for profile, path in archives.items():
         fields = verify_package(path, version, profile, providers=profile != 'linux-musl-x64')
         require(fields.get('source-revision') == revision, f'SDK source revision mismatch: {path.name}')
-    for name, _, digest in source_inputs:
-        require(sha256(root / name) == digest, f'Wrong corresponding source digest: {name}')
-    source_name = 'planb-ai-sdk-source.tar.gz'
-    subprocess.run(['git', 'archive', '--prefix=ai-sdk/', '-o', str(root / source_name), revision],
-                   cwd=repository, check=True)
-    sums = ''.join(f'{sha256(root / name)}  {name}\n' for name in sorted({source_name, *expected}))
+    require(sha256(root / LLAMA[0]) == LLAMA[2], f'Wrong corresponding source digest: {LLAMA[0]}')
+    sums = ''.join(f'{sha256(root / name)}  {name}\n' for name in sorted(expected))
     (root / 'SHA256SUMS').write_text(sums, encoding='utf-8', newline='\n')
 
 
@@ -83,7 +78,7 @@ def main():
     else:
         if not args.version or not TAG.fullmatch(f'v{args.version}'):
             parser.error('--dist requires a major.minor.patch --version')
-        prepare_payload(args.dist, args.version, revision, args.repository)
+        prepare_payload(args.dist, args.version, revision)
 
 
 if __name__ == '__main__':

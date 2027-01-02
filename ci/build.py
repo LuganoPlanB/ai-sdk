@@ -65,7 +65,7 @@ def check_package(archive, work, profile, version, providers, common):
         run('ctest', '--test-dir', build, '--no-tests=error', '--output-on-failure',
             '--output-junit', work / 'package-consumer.xml')
         if profile == 'linux-musl-x64':
-            for name in ('installed_llm', 'installed_llm_c', 'installed_commands'):
+            for name in ('installed_llm', 'installed_llm_c', 'installed_commands', 'installed_detail'):
                 result = run('readelf', '-lW', build / name, capture_output=True, text=True)
                 if any(segment in result.stdout.split() for segment in ('INTERP', 'DYNAMIC')):
                     raise ValueError(f'{name} has a dynamic loader or runtime dependencies')
@@ -74,7 +74,7 @@ def check_package(archive, work, profile, version, providers, common):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('quick', 'release', 'nightly'), default='quick')
-    parser.add_argument('--version', default='0.1.0')
+    parser.add_argument('--version', default='0.2.0')
     parser.add_argument('--work', type=Path, default=Path('build'))
     parser.add_argument('--revision', default='')
     parser.add_argument('--musl', action='store_true')
