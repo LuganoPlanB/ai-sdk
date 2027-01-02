@@ -1,0 +1,136 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Transcribe SDK verification candidate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release-checks:
+    if: >-
+      github.event.pull_request.draft &&
+      github.repository_id == '1521047304' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'verify/transcribe-ai'
+    uses: ./.github/workflows/checks.yml
+    with:
+      mode: release
+
+  windows-extracted:
+    needs: release-checks
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: assets-Windows
+          path: ${{ runner.temp }}/transcribe-sdk-assets
+      - name: Verify the candidate and extract its Windows ZIP
+        shell: pwsh
+        run: |
+          $candidate = '46aec6279670c20a5d734818bf7fec3bbcfdf178'
+          $candidateTree = git rev-parse "${candidate}^{tree}"
+          if ($LASTEXITCODE -ne 0 -or $candidateTree -cne '07d61b969578e2ac45bd06b09fb1d6d1b1b95745') {
+            throw 'The verification candidate tree is unavailable or has changed.'
+          }
+          git diff --exit-code $candidate $env:GITHUB_SHA -- . ':(exclude).github/workflows/verify-transcribe-ai.yml'
+          if ($LASTEXITCODE -ne 0) { throw 'The tested tree differs outside the verification workflow.' }
+          $testedRevision = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $testedRevision -cne $env:GITHUB_SHA) {
+            throw 'The fixture source differs from the release job revision.'
+          }
+          $testedTree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $root = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted'
+          $archive = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-assets/planb-ai-sdk-windows-x64.zip'
+          @'
+          from pathlib import Path
+          import sys
+          from ci.package import verify_package
+
+          manifest = verify_package(Path(sys.argv[1]), "0.2.0", "windows-x64", True)
+          if manifest.get("source-revision") != sys.argv[2]:
+              raise ValueError("Windows SDK package was built from a different revision")
+          '@ | python -B - $archive $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Path "$root/fixtures", "$root/evidence" | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath "$root/original"
+          Move-Item -LiteralPath "$root/original" -Destination "$root/relocated"
+          Copy-Item -Recurse 'tests/installed', 'tests/distribution' -Destination "$root/fixtures"
+          Copy-Item 'tests/llm_c_api.c', 'tests/models.cpp', 'tests/query_commands.cpp' -Destination "$root/fixtures"
+
+          @{
+            run = $env:GITHUB_RUN_ID
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            revision = $env:GITHUB_SHA
+            testedTree = $testedTree
+            candidateTree = $candidateTree
+            archive = Split-Path -Leaf $archive
+            sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath "$root/evidence/identity.json" -Encoding utf8
+
+      - name: Compile and run relocated x64 clients with Python absent from PATH
+        shell: cmd
+        working-directory: ${{ runner.temp }}
+        run: |
+          @echo off
+          setlocal
+          set "ROOT=%RUNNER_TEMP%\transcribe-sdk-extracted"
+          for /f "delims=" %%i in ('where.exe cmake.exe') do if not defined SDK_CMAKE set "SDK_CMAKE=%%i"
+          for /f "delims=" %%i in ('where.exe ctest.exe') do if not defined SDK_CTEST set "SDK_CTEST=%%i"
+          for /f "delims=" %%i in ('where.exe ninja.exe') do if not defined SDK_NINJA set "SDK_NINJA=%%i"
+          if not defined SDK_CMAKE exit /b 1
+          if not defined SDK_CTEST exit /b 1
+          if not defined SDK_NINJA exit /b 1
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          set "PATH=%SystemRoot%\System32;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd /d "%ROOT%" || exit /b 1
+          for %%i in (python.exe python3.exe py.exe) do (
+            where.exe /q %%i && (echo Unexpected Python executable on the consumer PATH: %%i & exit /b 1)
+          )
+          echo Python interpreter and launcher are absent from the consumer PATH.
+          "%SDK_CMAKE%" -S fixtures\installed -B consumer -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release "-DPLANB_PACKAGE_VERSION=0.2.0" "-DPLANB_TEST_PREFIX=%ROOT%\relocated" "-DPLANB_TEST_AI_RUNTIME=%ROOT%\relocated\bin\onnxruntime.dll" || exit /b 1
+          "%SDK_CMAKE%" --build consumer --parallel 2 --verbose || exit /b 1
+          dumpbin.exe /DEPENDENTS consumer\installed_models.exe > evidence\models-dependencies.txt || exit /b 1
+          "%SDK_CTEST%" --test-dir consumer --no-tests=error --output-on-failure --output-junit "%ROOT%\evidence\consumer.xml" || exit /b 1
+
+      - name: Check the installed test inventory
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted/evidence/consumer.xml'
+          [xml] $result = Get-Content -LiteralPath $path -Raw
+          $expected = @(
+            'ai.distribution-missing-model', 'ai.installed-c', 'ai.installed-command-fallback',
+            'ai.installed-detail', 'ai.installed-import', 'ai.installed-resolver', 'ai.installed-siblings'
+          )
+          $cases = @($result.testsuite.testcase)
+          $names = @($cases | ForEach-Object { $_.name } | Sort-Object)
+          if ($cases.Count -ne $expected.Count -or (Compare-Object $expected $names)) {
+            throw "Unexpected installed test inventory: $($names -join ', ')"
+          }
+          if (@($cases | Where-Object { $_.status -ne 'run' -or $_.SelectSingleNode('failure|error|skipped') }).Count -ne 0) {
+            throw 'An installed test failed, errored, or was skipped.'
+          }
+          Write-Host "Passed all $($cases.Count) installed test identities."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: transcribe-sdk-windows-extracted
+          path: ${{ runner.temp }}/transcribe-sdk-extracted/evidence/
+          if-no-files-found: warn
