@@ -15,7 +15,7 @@ On Linux, build and consume the SDK with the OpenSSL SSL and Crypto development 
 Point CMake at the install prefix with `CMAKE_PREFIX_PATH` when configuring a consumer.
 
 ```cmake
-find_package(PlanBAI 0.2.0 CONFIG REQUIRED)
+find_package(PlanBAI 0.3.0 CONFIG REQUIRED)
 target_link_libraries(my_client PRIVATE PlanB::LLM)
 ```
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 name: Transcribe SDK verification candidate
-run-name: Verify SDK a67c12e50315ddc6b4821c32eb66d571be0e0862 (61e)
+run-name: Verify SDK b500c01a4512175ef12a4e647c675d184aa16639 (62)
 
 on:
   pull_request:

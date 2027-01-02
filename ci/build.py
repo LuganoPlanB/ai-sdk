@@ -82,6 +82,8 @@ def check_package(archive, work, profile, version, providers, common, *, candida
             paths, native_env, tool_flags = isolated_native_tools(root, genai)
             native_tools.update(paths)
             common = [flag for flag in common if '_COMPILER_LAUNCHER' not in flag]
+            if profile == 'linux-musl-x64':
+                common = [flag for flag in common if not flag.startswith('-DOPENSSL_SSL_LIBRARY=')]
             options.extend(['-DPLANB_TEST_CANDIDATE=ON', *tool_flags])
             if genai:
                 options.extend([f'-D{package}_DIR={genai / "runtime/cmake"}'
@@ -124,7 +126,7 @@ def check_package(archive, work, profile, version, providers, common, *, candida
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('quick', 'release', 'nightly', 'candidate'), default='quick')
-    parser.add_argument('--version', default='0.2.0')
+    parser.add_argument('--version', default='0.3.0')
     parser.add_argument('--work', type=Path, default=Path('build'))
     parser.add_argument('--revision', default='')
     parser.add_argument('--musl', action='store_true')

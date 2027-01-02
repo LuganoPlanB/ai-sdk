@@ -19,6 +19,14 @@ if("@PLANB_WHISPER_CPP_MODE@" STREQUAL "shared" AND NOT TARGET PlanB::WhisperCpp
 endif()
 find_dependency(Threads)
 if(@PLANB_MODELS_OPENSSL@)
+    if(@PLANB_AI_STATIC_MUSL@ AND OPENSSL_CRYPTO_LIBRARY AND NOT OPENSSL_SSL_LIBRARY)
+        # Existing static consumers select Crypto by absolute path. Resolve
+        # the transport's SSL library from that same toolchain directory.
+        cmake_path(GET OPENSSL_CRYPTO_LIBRARY PARENT_PATH _planb_openssl_dir)
+        find_library(OPENSSL_SSL_LIBRARY NAMES libssl.a PATHS "${_planb_openssl_dir}"
+            NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        unset(_planb_openssl_dir)
+    endif()
     find_dependency(OpenSSL COMPONENTS Crypto SSL)
     if(NOT TARGET PlanB::ModelCryptoOrder)
         # curl uses this alias to repeat Crypto at the end of GNU static links.

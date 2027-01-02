@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -11,8 +12,8 @@ import zipfile
 
 from ci.inputs import LLAMA, WHISPER
 from ci.native_consumer import isolated_native_tools, pe_imports, pe_named_exports, verify_relocated
-from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
-from ci.release import next_version, prepare_payload
+from ci.package import CANDIDATE_PROFILES, DETAIL_HEADERS, PACKAGE_FILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
+from ci.release import next_version, prepare_payload, write_dependency_table
 
 
 class NativeConsumerEnvironment(unittest.TestCase):
@@ -79,6 +80,37 @@ class ReleaseVersion(unittest.TestCase):
         self.assertEqual(next_version('v1.2.3', ['feat: add target', 'perf: reduce allocation']), '1.3.0')
         self.assertEqual(next_version('v1.2.3', ['feat(ai)!: change the target']), '2.0.0')
         self.assertEqual(next_version('v1.2.3', ['refactor: new target\n\nBREAKING CHANGE: drop old target']), '2.0.0')
+
+    def test_dependency_table_binds_hosted_identity_and_bytes(self):
+        profile = 'linux-musl-x64'
+        revision = 'a' * 40
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            archive = root / f'{SDK}-{profile}.zip'
+            with zipfile.ZipFile(archive, 'w') as package:
+                package.writestr('manifest.lock', b'synthetic manifest')
+            evidence = root / f'sdk-candidate-evidence-{profile}-2'
+            evidence.mkdir()
+            (evidence / 'manifest.lock').write_bytes(b'synthetic manifest')
+            (evidence / 'package-consumer.xml').write_bytes(b'synthetic JUnit')
+            (evidence / 'archive-artifact.txt').write_text('123\n')
+            record = {'source-revision': revision, 'profile': profile, 'run': '456', 'attempt': '2',
+                      'archive': archive.name, 'archive-size': archive.stat().st_size,
+                      'archive-sha256': sha256(archive.read_bytes()).hexdigest(),
+                      'manifest-sha256': sha256(b'synthetic manifest').hexdigest(),
+                      'consumer-junit-sha256': sha256(b'synthetic JUnit').hexdigest()}
+            (evidence / 'candidate.json').write_text(json.dumps(record))
+            table = root / 'pins.json'
+            manifests = {profile: {'components': 'Models,Whisper,LLM', 'whisper-cpp-mode': 'static',
+                                   'whisper-cpp-gpu': 'none', 'onnx-whisper': 'OFF', 'whisper-genai': 'OFF'}}
+            identity = dict(repository='LuganoPlanB/ai-sdk', version='0.3.0', revision=revision, run='456', attempt='2')
+            write_dependency_table(table, root, root, manifests, **identity)
+            pin = json.loads(table.read_text())['profiles'][0]
+            self.assertEqual(pin['sha256'], record['archive-sha256'])
+            self.assertEqual(pin['artifact-id'], '123')
+            (evidence / 'package-consumer.xml').write_bytes(b'changed JUnit')
+            with self.assertRaisesRegex(ValueError, 'Hosted evidence does not match'):
+                write_dependency_table(table, root, root, manifests, **identity)
 
 
 class PackageValidation(unittest.TestCase):
@@ -197,12 +229,18 @@ class PackageValidation(unittest.TestCase):
         revision = 'a' * 40
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            expected = {f'{SDK}-{profile}.zip' for profile in PROFILES} | {LLAMA[0]}
+            expected = {f'{SDK}-{profile}.zip' for profile in CANDIDATE_PROFILES} | {LLAMA[0]}
             for name in expected:
                 (root / name).touch()
             with patch('ci.release.verify_package', return_value={'source-revision': revision}), \
                     patch('ci.release.sha256', return_value=LLAMA[2]):
-                prepare_payload(root, '0.2.0', revision)
+                prepare_payload(root, '0.3.0', revision)
+                prepare_payload(root, '0.3.0', revision)
+                (root / 'SHA256SUMS').write_text('bad checksum')
+                with self.assertRaisesRegex(ValueError, 'Existing SHA256SUMS differs'):
+                    prepare_payload(root, '0.3.0', revision)
+                (root / 'SHA256SUMS').unlink()
+                prepare_payload(root, '0.3.0', revision)
             self.assertEqual({p.name for p in root.iterdir()}, expected | {'SHA256SUMS'})
             self.assertEqual((root / 'SHA256SUMS').read_text().splitlines(),
                              [f'{LLAMA[2]}  {name}' for name in sorted(expected)])
