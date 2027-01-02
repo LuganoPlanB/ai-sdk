@@ -4,13 +4,35 @@
 from hashlib import sha256
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 
 from ci.inputs import LLAMA, WHISPER
+from ci.native_consumer import isolated_native_tools
 from ci.package import DETAIL_HEADERS, PACKAGE_FILES, PROFILES, PUBLIC_HEADERS, SDK, SHARE, verify_package
 from ci.release import next_version, prepare_payload
+
+
+class NativeConsumerEnvironment(unittest.TestCase):
+    def test_windows_normalizes_and_sanitizes_environment_keys(self):
+        windows = SimpleNamespace(name='nt', pathsep=';', environ={
+            'SYSTEMROOT': 'C:/Windows', 'Path': 'C:/Python', 'PLANBAI_DIR': 'D:/wrong-sdk',
+            'Cmake_Prefix_Path': 'D:/producer', 'Vulkan_Sdk': 'D:/build-tools',
+            'PathExt': '.EXE;.CMD', 'Include': 'D:/compiler/include',
+        })
+        genai = Path('D:/genai')
+        with patch('ci.native_consumer.os', windows), \
+                patch('ci.native_consumer.executable', side_effect=lambda name: Path('D:/native') / name), \
+                patch('ci.native_consumer.shutil.which', return_value=None):
+            _, env, _ = isolated_native_tools(Path('D:/client'), genai)
+        self.assertEqual(env, {
+            'SYSTEMROOT': 'C:/Windows', 'PATHEXT': '.EXE;.CMD', 'INCLUDE': 'D:/compiler/include',
+            'PATH': ';'.join(str(path) for path in (Path('D:/native'), Path('C:/Windows/System32'),
+                                                   genai / 'runtime/bin/intel64/Release',
+                                                   genai / 'runtime/3rdparty/tbb/bin')),
+        })
 
 
 class ReleaseVersion(unittest.TestCase):

@@ -12,6 +12,9 @@ if("@PLANB_WHISPER_CPP_MODE@" STREQUAL "shared" AND NOT TARGET PlanB::WhisperCpp
     else()
         set_property(TARGET PlanB::WhisperCppPrivate PROPERTY
             IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/@whisper_cpp_file@")
+        if(APPLE)
+            set_property(TARGET PlanB::WhisperCppPrivate PROPERTY IMPORTED_SONAME "@rpath/@whisper_cpp_file@")
+        endif()
     endif()
 endif()
 find_dependency(Threads)

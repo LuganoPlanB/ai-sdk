@@ -96,6 +96,11 @@ else()
         INSTALL_COMMAND "")
     add_library(PlanB::WhisperCppPrivate SHARED IMPORTED)
     add_dependencies(PlanB::WhisperCppPrivate planb_whisper_cpp_build)
+    if(APPLE)
+        # The external project has not built the dylib when CMake generates
+        # its consumers. Declare its install name so CMake adds LC_RPATH.
+        set_property(TARGET PlanB::WhisperCppPrivate PROPERTY IMPORTED_SONAME "@rpath/${whisper_cpp_file}")
+    endif()
     set(whisper_cpp_configs ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
     if(NOT whisper_cpp_configs)
         set(whisper_cpp_configs "NOCONFIG")

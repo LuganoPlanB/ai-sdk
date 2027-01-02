@@ -22,13 +22,17 @@ def executable(name):
 
 def isolated_native_tools(root, genai):
     tools = {name: executable(name) for name in ('cmake', 'ctest', 'ninja')}
-    env = os.environ.copy()
+    windows = os.name == 'nt'
+    # Windows normalizes environment keys in os.environ. Retain that
+    # convention in the plain dictionary passed to native subprocesses.
+    env = {name.upper(): value for name, value in os.environ.items()} if windows else os.environ.copy()
     for name in ('CMAKE_PREFIX_PATH', 'PlanBAI_DIR', 'VULKAN_SDK', 'LD_LIBRARY_PATH', 'LD_PRELOAD',
-                 'DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES'):
-        env.pop(name, None)
-    if os.name == 'nt':
+                 'DYLD_LIBRARY_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES',
+                 'DYLD_FRAMEWORK_PATH', 'DYLD_FALLBACK_FRAMEWORK_PATH'):
+        env.pop(name.upper() if windows else name, None)
+    if windows:
         path = [str(executable(name).parent) for name in ('cl', 'link', 'lib', 'rc', 'mt', 'cvtres')]
-        path.append(str(Path(env['SystemRoot']) / 'System32'))
+        path.append(str(Path(env['SYSTEMROOT']) / 'System32'))
         if genai:
             path.extend([str(genai / 'runtime/bin/intel64/Release'), str(genai / 'runtime/3rdparty/tbb/bin')])
     else:
@@ -158,9 +162,10 @@ def check_native_links(profile, prefix, build, metadata, report, work, native_en
                 require(install_name[1:] == [f'@rpath/{bridge.name}'], 'Wrong speech dylib install name')
                 require(all(dependency.lstrip().startswith(('/System/Library/', '/usr/lib/', '@rpath/'))
                             for dependency in dependencies.splitlines()), 'Unexpected non-system speech dylib dependency')
-                origin = inspect(build / 'installed_whisper_native', 'OFF', 'ON', 'ON', 'OFF', 'OFF',
-                                 env={**native_env, 'DYLD_PRINT_LIBRARIES': '1'})
-                require(str(bridge) in origin, 'dyld did not load the relocated bridge')
+                for client in speech:
+                    origin = inspect(build / client, 'OFF', 'ON', 'ON', 'OFF', 'OFF',
+                                     env={**native_env, 'DYLD_PRINT_LIBRARIES': '1'})
+                    require(str(bridge) in origin, f'{client}: dyld did not load the relocated bridge')
             else:
                 symbols = inspect('nm', '-D', '--defined-only', '--format=posix', bridge).splitlines()
             require(len(symbols) == 1 and 'make_whisper_cpp' in symbols[0],
