@@ -82,7 +82,8 @@ struct ModelInstallOptions {
     std::function<void(InstallProgress)> progress;
 };
 
-// Import copies a complete verified selection into a new shared snapshot.
+// Import verifies a complete selection and publishes it atomically, or reuses
+// an existing verified selection. Disjoint selections can share a revision.
 [[nodiscard]] ResolvedModel import_model(const ModelManifest& manifest, const ModelStorage& storage,
                                          const std::filesystem::path& source,
                                          const ModelInstallOptions& options = {});

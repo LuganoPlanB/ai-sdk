@@ -25,6 +25,9 @@ supply the pinned [CPU provider archives](docs/cpu-inference.md) or
 [llama.cpp archive](docs/command-filters.md) at configure time. Applications
 provide the [model files](docs/model-storage.md) separately.
 
+Applications that only need verified model storage can link `PlanB::Models`
+from the SDK or install it on its own with `-DPLANB_AI_MODELS_ONLY=ON`.
+
 The SDK is GPL-3.0-or-later. See [NOTICE](NOTICE), [LICENSE](LICENSE),
 and the [source mapping](docs/provenance.md). See the [release guide](docs/releases.md)
 for download names, runtime locations and standalone package checks.

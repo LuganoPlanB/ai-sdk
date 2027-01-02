@@ -7,6 +7,8 @@
 
 namespace planb::llm::detail {
 
+inline constexpr char registry_selections_folder[] = ".planb-selections";
+
 [[nodiscard]] std::string environment_value(const Environment& environment, std::string_view name);
 [[nodiscard]] std::filesystem::path utf8_path(std::string_view value);
 void validate_manifest(const ModelManifest& manifest);
@@ -16,6 +18,8 @@ void validate_manifest(const ModelManifest& manifest);
 [[nodiscard]] std::optional<ResolvedModel> resolve_registry(const ModelManifest& manifest,
                                                            const ModelStorage& storage,
                                                            std::stop_token stop);
+void require_disjoint_registry_selection(const ModelManifest& manifest, const std::filesystem::path& repository,
+                                         std::stop_token stop);
 void check_stop(std::stop_token stop);
 void verify_file(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop);
 [[nodiscard]] std::vector<unsigned char> read_verified_file(const std::filesystem::path& file,

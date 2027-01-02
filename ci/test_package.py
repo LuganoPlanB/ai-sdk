@@ -35,7 +35,7 @@ class PackageValidation(unittest.TestCase):
                       newline='\n', inventory_marker='[files]', invalid_checksum=False):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
         payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS, *DETAIL_HEADERS,
-                   f'lib/lib{SDK}.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
+                   f'lib/lib{SDK}.a', 'lib/libplanb-models.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
         payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
         if missing:
             del payload[missing]
@@ -96,6 +96,12 @@ class PackageValidation(unittest.TestCase):
                     path = self.write_fixture(work, missing=f'include/planb/detail/{name}')
                     with self.assertRaisesRegex(ValueError, 'Missing SDK'):
                         verify_package(path, '0.1.0', self.profile, False)
+
+    def test_models_library_required(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = self.write_fixture(work, missing='lib/libplanb-models.a')
+            with self.assertRaisesRegex(ValueError, 'Missing SDK library'):
+                verify_package(path, '0.1.0', self.profile, False)
 
     def test_release_links_sdk_and_sentencepiece_sources(self):
         revision = 'a' * 40

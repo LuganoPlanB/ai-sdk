@@ -135,11 +135,12 @@ public:
     StagingDirectory(const fs::path& snapshots, std::string_view revision) {
         std::random_device random;
         for (int attempt = 0; attempt < 20; ++attempt) {
-            auto candidate = snapshots / (".planb-partial-" + std::string(revision) + "-" +
-                                           std::to_string(random()) + "-" + std::to_string(random()));
+            auto id = std::to_string(random()) + "-" + std::to_string(random());
+            auto candidate = snapshots / (".planb-partial-" + std::string(revision) + "-" + id);
             std::error_code error;
             if (fs::create_directory(candidate, error)) {
                 path_ = std::move(candidate);
+                id_ = std::move(id);
                 return;
             }
             if (error && error != std::errc::file_exists)
@@ -158,6 +159,7 @@ public:
     }
 
     const fs::path& path() const noexcept { return path_; }
+    const std::string& id() const noexcept { return id_; }
 
     void publish(const fs::path& destination) {
 #ifdef _WIN32
@@ -178,6 +180,7 @@ public:
 
 private:
     fs::path path_;
+    std::string id_;
 };
 
 std::string uppercase(std::string text) {
@@ -282,14 +285,21 @@ ResolvedModel install(const ModelManifest& manifest, const ModelStorage& storage
         progress.phase(InstallPhase::ready);
         return std::move(*existing);
     }
-    const auto destination = snapshots / manifest.revision;
-    if (entry_exists(destination))
-        storage_error("A shared model snapshot already exists but is incomplete. Select another registry or repair it locally.");
+    detail::require_disjoint_registry_selection(manifest, repository, options.stop);
+    const auto primary = snapshots / manifest.revision;
     const auto space = fs::space(snapshots, error);
     if (error || space.available < total + manifest.notice.size())
         storage_error("Insufficient disk space for the pinned model install.");
 
     StagingDirectory staged(snapshots, manifest.revision);
+    auto destination = primary;
+    if (entry_exists(primary)) {
+        const auto selections = repository / detail::registry_selections_folder;
+        ensure_directory(selections);
+        const auto revision = selections / manifest.revision;
+        ensure_directory(revision);
+        destination = revision / ("selection-" + staged.id());
+    }
     ResolvedModel result{ModelSource::registry, {}, manifest.revision};
     result.files.reserve(manifest.files.size());
     progress.phase(InstallPhase::transferring);

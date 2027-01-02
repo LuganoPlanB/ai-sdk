@@ -61,11 +61,11 @@ def check_package(archive, work, profile, version, providers, common):
         if providers:
             options.append(f'-DPLANB_TEST_AI_RUNTIME={relocated / metadata["ort-runtime"]}')
         run('cmake', '-S', fixtures / 'installed', '-B', build, *common, *options)
-        run('cmake', '--build', build, '--parallel', '3')
+        run('cmake', '--build', build, '--parallel', '3', '--verbose')
         run('ctest', '--test-dir', build, '--no-tests=error', '--output-on-failure',
             '--output-junit', work / 'package-consumer.xml')
         if profile == 'linux-musl-x64':
-            for name in ('installed_llm', 'installed_llm_c', 'installed_commands', 'installed_detail'):
+            for name in ('installed_models', 'installed_llm_c', 'installed_commands', 'installed_detail'):
                 result = run('readelf', '-lW', build / name, capture_output=True, text=True)
                 if any(segment in result.stdout.split() for segment in ('INTERP', 'DYNAMIC')):
                     raise ValueError(f'{name} has a dynamic loader or runtime dependencies')

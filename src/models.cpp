@@ -129,6 +129,69 @@ std::optional<ResolvedModel> snapshot(const ModelManifest& manifest, const fs::p
     return result;
 }
 
+bool plain_directory(const fs::path& path) {
+#ifdef _WIN32
+    const auto attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        return false;
+#endif
+    std::error_code error;
+    return fs::is_directory(fs::symlink_status(path, error)) && !error;
+}
+
+fs::path selection_directory(const fs::path& parent, const fs::path& path) {
+    if (!plain_directory(path))
+        throw ModelError(ModelErrorCode::integrity, "Shared model selections use a redirected directory.");
+    return contained_entry(parent, path);
+}
+
+std::vector<fs::path> registry_selections(const fs::path& repository, std::string_view revision,
+                                          std::stop_token stop) {
+    const auto root = repository / detail::registry_selections_folder;
+    if (!entry_exists(root))
+        return {};
+    const auto boundary = selection_directory(repository, root);
+    const auto revision_directory = boundary / revision;
+    if (!entry_exists(revision_directory))
+        return {};
+    const auto directory = selection_directory(boundary, revision_directory);
+    std::vector<fs::path> selections;
+    std::error_code error;
+    for (fs::directory_iterator entry(directory, error), end; !error && entry != end;
+         entry.increment(error)) {
+        detail::check_stop(stop);
+        const auto path = entry->path();
+        if (!path.filename().u8string().starts_with(u8"selection-"))
+            continue;
+        selections.push_back(selection_directory(directory, path));
+    }
+    if (error)
+        throw ModelError(ModelErrorCode::storage, "Cannot read shared model selections.");
+    std::ranges::sort(selections);
+    return selections;
+}
+
+bool selection_overlaps(const fs::path& directory, fs::path::const_iterator part,
+                        const fs::path::const_iterator end, std::stop_token stop) {
+    const auto name = lowercase(part->string());
+    const auto next = std::next(part);
+    std::error_code error;
+    for (fs::directory_iterator entry(directory, error), last; !error && entry != last;
+         entry.increment(error)) {
+        detail::check_stop(stop);
+        const auto component = entry->path().filename().u8string();
+        if (lowercase(std::string(component.begin(), component.end())) != name)
+            continue;
+        if (next == end || !plain_directory(entry->path()))
+            return true;
+        if (selection_overlaps(entry->path(), next, end, stop))
+            return true;
+    }
+    if (error)
+        throw ModelError(ModelErrorCode::storage, "Cannot inspect an existing model selection.");
+    return false;
+}
+
 std::optional<ResolvedModel> previous_hub_copy(const ModelManifest& manifest, const fs::path& repo,
                                                std::stop_token stop) {
     if (manifest.files.size() == 1) {
@@ -269,10 +332,34 @@ fs::path absolute_location(const fs::path& path) {
 
 std::optional<ResolvedModel> resolve_registry(const ModelManifest& manifest, const ModelStorage& storage,
                                               std::stop_token stop) {
-    if (const auto repo = cache_repository_path(storage.registry, manifest); !repo.empty())
-        return snapshot(manifest, repo / "snapshots" / manifest.revision, repo,
-                        ModelSource::registry, manifest.revision, stop);
+    const auto repo = cache_repository_path(storage.registry, manifest);
+    if (repo.empty())
+        return {};
+    if (auto match = snapshot(manifest, repo / "snapshots" / manifest.revision, repo,
+                              ModelSource::registry, manifest.revision, stop))
+        return match;
+    for (const auto& selection : registry_selections(repo, manifest.revision, stop)) {
+        if (auto match = snapshot(manifest, selection, selection,
+                                  ModelSource::registry, manifest.revision, stop))
+            return match;
+    }
     return {};
+}
+
+void require_disjoint_registry_selection(const ModelManifest& manifest, const fs::path& repository,
+                                         std::stop_token stop) {
+    auto selections = registry_selections(repository, manifest.revision, stop);
+    const auto legacy = repository / "snapshots" / manifest.revision;
+    if (entry_exists(legacy))
+        selections.push_back(contained_entry(repository, legacy));
+    for (const auto& selection : selections) {
+        for (const auto& file : manifest.files) {
+            const auto path = utf8_path(file.name);
+            if (selection_overlaps(selection, path.begin(), path.end(), stop))
+                throw ModelError(ModelErrorCode::storage,
+                                 "An existing model selection overlaps the requested file set.");
+        }
+    }
 }
 
 void check_stop(std::stop_token stop) {

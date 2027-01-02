@@ -1,14 +1,18 @@
 # Shared model storage
 
-Use the C++20 `<planb/models.hpp>` API from the independent `PlanB::AI`
-target. The static package uses Windows CNG for SHA-256 on Windows and
+Use the C++20 `<planb/models.hpp>` API from `PlanB::Models`. The library
+uses Windows CNG for SHA-256 on Windows and
 OpenSSL Crypto for the portable build. Point `CMAKE_PREFIX_PATH` at the
 installed SDK prefix when configuring your application.
 
 ```cmake
-find_package(PlanBAI 0.1.0 CONFIG REQUIRED)
-target_link_libraries(my_client PRIVATE PlanB::AI)
+find_package(PlanBAI CONFIG REQUIRED COMPONENTS Models)
+target_link_libraries(my_client PRIVATE PlanB::Models)
 ```
+
+The full SDK includes `PlanB::Models` and links it through `PlanB::AI`. To
+install only model storage and its headers from source, configure with
+`-DPLANB_AI_MODELS_ONLY=ON`, then build and install into a fresh prefix.
 
 Give `resolve_model` a trusted manifest with a full lowercase Hub commit ID
 and each file's portable relative name, byte count and lowercase SHA-256.
@@ -19,8 +23,10 @@ joined with `/`. Native selection and storage paths support Unicode.
 An explicit path is authoritative. Select a file for a single-file model
 or a directory for a complete set. Otherwise the resolver checks the
 configured shared registry, then the pinned Hub snapshot. Both use
-`models--owner--name/snapshots/<commit>/`. An incomplete snapshot
-cannot be combined with files in another folder. A complete pinned snapshot
+`models--owner--name/snapshots/<commit>/`. The registry can also hold
+additional disjoint selections from the same commit, each in its own
+directory under `models--owner--name/.planb-selections/<commit>/`.
+Resolution verifies all requested files in a single directory. A complete pinned snapshot
 that fails integrity checking reports an error. For a missing Hub snapshot,
 the resolver can reuse a digest-named blob for a single-file manifest, or
 a complete older snapshot, after checking every expected byte count and
@@ -63,8 +69,11 @@ The shared registry must be separate from the Hub and compiled-state directories
 Installs of the same revision coordinate through an OS file lock. The installer
 checks available space, bounds transfer by the manifest byte counts, verifies
 SHA-256 for the complete file set and publishes the snapshot with a single
-directory rename. It reuses existing verified snapshots and refuses to replace
-incomplete or corrupt published directories. Failed or cancelled operations
+directory rename. The first selection keeps the original snapshot path.
+Later disjoint selections have their own directory and license notice. An
+already verified selection is reused in place. The installer refuses a new
+selection with paths that overlap a published set, including case aliases
+and file/directory conflicts. Failed or cancelled operations
 remove their staging directory. A process killed during staging can leave an
 inert `.planb-partial-*` directory. Resolve and acquisition never load from it.
 Keep lock files in place so multiple applications coordinate on the same entry.

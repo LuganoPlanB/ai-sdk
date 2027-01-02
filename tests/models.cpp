@@ -3,11 +3,14 @@
 
 #include <planb/models.hpp>
 
+#include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <random>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 using namespace planb::llm;
@@ -18,6 +21,8 @@ const std::string pinned(40, '1');
 const std::string moved(40, '2');
 const ModelFile weights{"weights.gguf", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
 const ModelFile config{"config/main.json", 5, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"};
+const ModelFile tiny{"tiny.bin", config.bytes, config.sha256};
+const char fixture_notice[] = "Synthetic model fixture\nLicense: CC0-1.0\n";
 const ModelManifest single{"fixtures/test", pinned, {weights}, {}};
 const ModelManifest multi{"fixtures/test", pinned, {weights, config}, {}};
 
@@ -63,7 +68,8 @@ public:
 };
 
 void write(const fs::path& path, const char* text) {
-    fs::create_directories(path.parent_path());
+    if (path.has_parent_path())
+        fs::create_directories(path.parent_path());
     std::ofstream file(path, std::ios::binary);
     file << text;
     file.close();
@@ -269,10 +275,225 @@ void local_import() {
             "Removing provider state did not preserve the shared snapshots.");
 }
 
+void sibling_import(bool tiny_first) {
+    Fixture fixture;
+    const ModelStorage storage{fixture.root / "registry", fixture.root / "hub", {}};
+    const auto sources = fixture.root / "sources";
+    write(sources / weights.name, "abc");
+    write(sources / tiny.name, "hello");
+    const ModelManifest turbo{single.repository, pinned, {weights}, fixture_notice};
+    const ModelManifest small{single.repository, pinned, {tiny}, "Tiny fixture\nLicense: CC0-1.0\n"};
+    const auto& first = tiny_first ? small : turbo;
+    const auto& second = tiny_first ? turbo : small;
+    const auto legacy = storage.registry / "models--fixtures--test" / "snapshots" / pinned;
+    const auto first_result = import_model(first, storage, sources);
+    const auto first_path = first_result.files.at(0);
+    const auto first_mtime = fs::last_write_time(first_path);
+    require(fs::equivalent(first_path, legacy / first.files.front().name), "First selection lost its legacy path.");
+    require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(second, storage); });
+
+    const auto second_result = import_model(second, storage, sources);
+    for (const auto* selection : {&first, &second}) {
+        const auto expected = selection == &first ? first_result.files : second_result.files;
+        const auto offline = acquire_model(*selection, storage, {.offline = true});
+        require(offline.files == expected && offline.source == ModelSource::registry &&
+                offline.snapshot_revision == pinned, "Offline sibling resolved the wrong file.");
+        require(import_model(*selection, storage, sources).files == expected, "Reimport duplicated a selection.");
+        std::ifstream notice(expected.front().parent_path() / ".planb-notice.txt", std::ios::binary);
+        require(std::string(std::istreambuf_iterator<char>(notice), {}) == selection->notice,
+                "Sibling license notice was lost or replaced.");
+    }
+    require(fs::last_write_time(first_path) == first_mtime && !fs::exists(legacy / second.files.front().name),
+            "Sibling import touched the original snapshot.");
+
+    const ModelManifest combined{single.repository, pinned, {weights, tiny}, fixture_notice};
+    require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(combined, storage); });
+    require_error(ModelErrorCode::storage, [&] { (void)import_model(combined, storage, sources); });
+
+    auto conflict = second;
+    conflict.files.front().bytes = 0;
+    conflict.files.front().sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const auto empty_file = fixture.root / "empty";
+    write(empty_file, "");
+    require_error(ModelErrorCode::integrity, [&] { (void)import_model(conflict, storage, empty_file); });
+    require(resolve_model(second, storage).files == second_result.files, "Conflict changed the admitted selection.");
+
+    auto escaped = second;
+    escaped.files.front().name = "../escape.bin";
+    require_error(ModelErrorCode::invalid_manifest, [&] { (void)import_model(escaped, storage, empty_file); });
+
+    auto bad_digest = second;
+    bad_digest.files.front().name = "unrelated.bin";
+    const auto changing_source = fixture.root / "changing";
+    write(changing_source, tiny_first ? "abc" : "hello");
+    bool changed = false;
+    require_error(ModelErrorCode::integrity, [&] {
+        (void)import_model(bad_digest, storage, changing_source, {{}, [&](InstallProgress progress) {
+            if (progress.phase == InstallPhase::transferring) {
+                write(changing_source, tiny_first ? "abx" : "hellx");
+                changed = true;
+            }
+        }});
+    });
+    require(changed, "The bad-digest fixture never reached staging.");
+    require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(bad_digest, storage); });
+
+    write(sources / config.name, "hello");
+    const ModelFile metadata{"config/extra.json", weights.bytes, weights.sha256};
+    write(sources / metadata.name, "abc");
+    const ModelManifest bundle{single.repository, pinned, {config, metadata}, fixture_notice};
+    const auto bundle_result = import_model(bundle, storage, sources);
+    require(bundle_result.files.size() == 2 &&
+            bundle_result.files.front().parent_path() == bundle_result.files.back().parent_path() &&
+            resolve_model(bundle, storage).files == bundle_result.files,
+            "A disjoint multi-file set did not resolve as a unit.");
+    const ModelManifest subset{single.repository, pinned, {metadata}, fixture_notice};
+    require(import_model(subset, storage, sources).files == std::vector{bundle_result.files.back()},
+            "An already installed subset was copied or resolved incorrectly.");
+
+    auto adjacent = subset;
+    adjacent.files.front().name = "config/standalone.json";
+    write(sources / adjacent.files.front().name, "abc");
+    const auto adjacent_result = import_model(adjacent, storage, sources);
+    require(resolve_model(adjacent, storage).files == adjacent_result.files &&
+            resolve_model(bundle, storage).files == bundle_result.files,
+            "Disjoint paths under a common directory did not stay independently resolvable.");
+    auto descendant = subset;
+    descendant.files.front().name += "/child.bin";
+    require_error(ModelErrorCode::storage, [&] {
+        (void)import_model(descendant, storage, sources / metadata.name);
+    });
+
+    auto alias = second;
+    alias.files.front().name = tiny_first ? "WEIGHTS.GGUF" : "TINY.BIN";
+    ModelFile independent = config;
+    independent.name = "independent.txt";
+    alias.files.push_back(independent);
+    const auto aliases = fixture.root / "aliases";
+    write(aliases / alias.files.front().name, tiny_first ? "abc" : "hello");
+    write(aliases / independent.name, "hello");
+    require_error(ModelErrorCode::storage, [&] { (void)import_model(alias, storage, aliases); });
+
+#ifndef _WIN32
+    const auto displaced = fixture.root / "displaced";
+    fs::rename(second_result.files.front(), displaced);
+    fs::create_symlink(displaced, second_result.files.front());
+    require_error(ModelErrorCode::integrity, [&] { (void)resolve_model(second, storage); });
+    fs::remove(second_result.files.front());
+    fs::rename(displaced, second_result.files.front());
+    require(resolve_model(second, storage).files == second_result.files, "Restored sibling was not reusable.");
+#endif
+    std::size_t payloads = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(storage.registry)) {
+        if (entry.is_regular_file() && entry.path().filename() != ".planb-notice.txt" &&
+            entry.path().extension() != ".lock")
+            ++payloads;
+    }
+    require(payloads == 5, "Registry contains an unexpected payload or duplicate copy.");
+    require(!fs::exists(storage.hub), "Local sibling import touched the Hub cache.");
+}
+
+bool await_marker(const fs::path& marker) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    do {
+        if (fs::exists("abort"))
+            return false;
+        if (fs::exists(marker))
+            return true;
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+void process_registry(std::string_view role, bool tiny_first) {
+    const ModelStorage storage{fs::current_path() / "registry", {}, {}};
+    const ModelManifest turbo{single.repository, pinned, {weights}, fixture_notice};
+    const ModelManifest small{single.repository, pinned, {tiny}, fixture_notice};
+    const auto& first = tiny_first ? small : turbo;
+    const auto& second = tiny_first ? turbo : small;
+    const auto snapshots = storage.registry / "models--fixtures--test" / "snapshots";
+
+    if (role == "registry-interrupt") {
+        (void)import_model(first, storage, "inputs", {{}, [](InstallProgress progress) {
+            if (progress.phase == InstallPhase::verifying)
+                std::_Exit(42);
+        }});
+        throw std::runtime_error("Interruption missed the staging boundary.");
+    }
+
+    if (role == "registry-reader") {
+        require(await_marker("first-staged") && await_marker("second-waiting"), "Writers did not reach the contention gates.");
+        require(!fs::exists("second-staged"), "Both writers entered the same revision lock.");
+        require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(first, storage); });
+        require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(second, storage); });
+        write("first-checked", "");
+
+        require(await_marker("first-ready") && await_marker("second-staged"), "Both publication gates were not reached.");
+        const auto published = acquire_model(first, storage, {.offline = true});
+        require(published.source == ModelSource::registry && published.files.size() == 1,
+                "The first sibling was not available while the second was staged.");
+        require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(second, storage); });
+        const ModelManifest combined{single.repository, pinned, {weights, tiny}, fixture_notice};
+        require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(combined, storage); });
+        write("second-checked", "");
+
+        require(await_marker("second-ready"), "Second writer did not settle.");
+        require(resolve_model(first, storage).files == published.files &&
+                acquire_model(second, storage, {.offline = true}).files.size() == 1,
+                "Both siblings were not available after the writers settled.");
+        require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_model(combined, storage); });
+        std::size_t interrupted = 0;
+        for (const auto& entry : fs::directory_iterator(snapshots)) {
+            if (entry.path().filename().u8string().starts_with(u8".planb-partial-")) {
+                require(fs::file_size(entry.path() / first.files.front().name) == first.files.front().bytes,
+                        "Process interruption did not leave the intended staged payload.");
+                ++interrupted;
+            }
+        }
+        require(interrupted == 1, "Expected exactly one inert interrupted stage and no live writers.");
+        std::cout << "Both contention gates reached and released; both writers settled. "
+                     "Interrupted stage remained inert; siblings resolved offline.\n";
+        return;
+    }
+
+    require(role == "registry-first" || role == "registry-second", "Unknown registry worker role.");
+    const bool is_first = role == "registry-first";
+    if (!is_first)
+        require(await_marker("first-staged"), "First writer never held the revision lock.");
+    const auto& selected = is_first ? first : second;
+    const std::string prefix = is_first ? "first" : "second";
+    std::stop_source stop;
+    const auto result = import_model(selected, storage, "inputs", {stop.get_token(), [&](InstallProgress progress) {
+        try {
+            if (!is_first && progress.phase == InstallPhase::waiting)
+                write("second-waiting", "");
+            if (progress.phase == InstallPhase::verifying) {
+                write(prefix + "-staged", "");
+                if (!await_marker(prefix + "-checked"))
+                    stop.request_stop();
+            }
+        } catch (...) {
+            stop.request_stop();
+        }
+    }});
+    require(result.source == ModelSource::registry && result.files.size() == 1, "Worker did not publish its selection.");
+    write(prefix + "-ready", "");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]).starts_with("registry-")) {
+            try {
+                process_registry(argv[1], std::string_view(argv[2]) == "tiny-first");
+            } catch (...) {
+                write("abort", "");
+                throw;
+            }
+            return 0;
+        }
         require(argc == 2, "Provide one model test case.");
         const std::string_view mode = argv[1];
         if (mode == "locations")
@@ -281,6 +502,10 @@ int main(int argc, char** argv) {
             resolution();
         else if (mode == "import")
             local_import();
+        else if (mode == "siblings") {
+            sibling_import(false);
+            sibling_import(true);
+        }
         else
             throw std::runtime_error("Unknown model test case.");
         return 0;

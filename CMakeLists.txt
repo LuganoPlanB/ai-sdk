@@ -9,6 +9,7 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(CTest)
 option(PLANB_AI_STATIC_MUSL "Build the SDK for fully static Linux musl consumers" OFF)
+option(PLANB_AI_MODELS_ONLY "Build and install only the model storage library" OFF)
 
 if(PLANB_AI_STATIC_MUSL)
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpmachine
@@ -22,9 +23,24 @@ if(PLANB_AI_STATIC_MUSL)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
 endif()
 
-install(FILES LICENSE NOTICE DESTINATION "${CMAKE_INSTALL_DATADIR}/planb-ai-sdk")
-include(cmake/llm.cmake)
-include(cmake/ai-package.cmake)
+include(cmake/models.cmake)
+if(NOT PLANB_AI_MODELS_ONLY)
+    include(cmake/llm.cmake)
+endif()
+
+set(planb_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/PlanBAI")
+install(EXPORT PlanBAITargets NAMESPACE PlanB:: DESTINATION "${planb_package_dir}")
+configure_package_config_file(cmake/PlanBAIConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfig.cmake" INSTALL_DESTINATION "${planb_package_dir}")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfigVersion.cmake"
+    COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfigVersion.cmake" DESTINATION "${planb_package_dir}")
+install(FILES LICENSE NOTICE docs/provenance.md DESTINATION "${CMAKE_INSTALL_DATADIR}/planb-ai-sdk")
+
+if(NOT PLANB_AI_MODELS_ONLY)
+    include(cmake/ai-package.cmake)
+endif()
 
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     configure_file(tests/installed.cmake.in tests/installed.cmake @ONLY)

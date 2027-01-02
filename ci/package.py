@@ -67,7 +67,7 @@ def verify_package(path, version, profile, providers):
                 require(file_digest(stream, 'sha256').hexdigest() == digest, f'Package digest mismatch: {name}')
 
         windows = profile == 'windows-x64'
-        libraries = {f'lib/{SDK}.lib' if windows else f'lib/lib{SDK}.a'}
+        libraries = {f'lib/{name}.lib' if windows else f'lib/lib{name}.a' for name in (SDK, 'planb-models')}
         required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
         require(required.union(libraries) <= names, 'Missing SDK library, CMake files, headers or notices')
         forbidden = ('ffssw', 'planbsearch', 'planb-search', 'recoll')
