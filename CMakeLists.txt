@@ -30,12 +30,14 @@ if(NOT PLANB_AI_MODELS_ONLY)
     endif()
     include(cmake/onnx.cmake)
     include(cmake/llm.cmake)
+    include(cmake/whisper.cmake)
 endif()
 
 set(planb_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/PlanBAI")
 install(EXPORT PlanBAITargets NAMESPACE PlanB:: DESTINATION "${planb_package_dir}")
 configure_package_config_file(cmake/PlanBAIConfig.cmake.in
-    "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfig.cmake" INSTALL_DESTINATION "${planb_package_dir}")
+    "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfig.cmake" INSTALL_DESTINATION "${planb_package_dir}"
+    PATH_VARS CMAKE_INSTALL_BINDIR CMAKE_INSTALL_LIBDIR)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfigVersion.cmake"
     COMPATIBILITY SameMinorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PlanBAIConfig.cmake"

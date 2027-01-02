@@ -13,7 +13,8 @@ from .inputs import LLAMA, ORT, SENTENCEPIECE
 PROFILES = ('windows-x64', 'linux-native-x64', 'linux-musl-x64')
 SDK = 'planb-ai-sdk'
 SHARE = f'share/{SDK}'
-PUBLIC_HEADERS = {f'include/planb/{name}' for name in ('commands.h', 'llm.h', 'llm.hpp', 'models.hpp')}
+PUBLIC_HEADERS = {f'include/planb/{name}' for name in
+                  ('commands.h', 'llm.h', 'llm.hpp', 'models.hpp', 'whisper.hpp')}
 DETAIL_HEADERS = {f'include/planb/detail/{name}' for name in ('llm_internal.hpp', 'models_internal.hpp')}
 PACKAGE_FILES = {f'lib/cmake/PlanBAI/{name}.cmake' for name in
                  ('PlanBAIConfig', 'PlanBAIConfigVersion', 'PlanBAITargets', 'PlanBAITargets-release')}
@@ -68,12 +69,41 @@ def verify_package(path, version, profile, providers):
 
         windows = profile == 'windows-x64'
         libraries = {f'lib/{name}.lib' if windows else f'lib/lib{name}.a'
-                     for name in (SDK, 'planb-models', 'planb-model-http')}
+                     for name in (SDK, 'planb-models', 'planb-model-http', 'planb-whisper')}
         openvino = profile != 'linux-musl-x64'
         if openvino:
             libraries.add('lib/planb-openvino.lib' if windows else 'lib/libplanb-openvino.a')
         required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE',
+                    f'{SHARE}/whisper.md',
                     *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
+        whisper_mode = fields.get('whisper-cpp-mode', 'off')
+        whisper_gpu = fields.get('whisper-cpp-gpu', 'none')
+        require(whisper_mode in ('off', 'shared', 'static') and
+                whisper_gpu in (('none',) if whisper_mode != 'shared' else ('none', 'vulkan')) and
+                (whisper_mode == 'off' or (whisper_mode == 'static') == (profile == 'linux-musl-x64')),
+                'Wrong whisper.cpp build profile')
+        whisper_runtime = set()
+        if whisper_mode != 'off':
+            require(fields.get('whisper-cpp-archive-sha256') ==
+                    '4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7',
+                    'Wrong whisper.cpp source pin')
+            required.add(f'{SHARE}/whisper.cpp/LICENSE')
+            if whisper_mode == 'static':
+                libraries.update(f'lib/libplanb-speech-{dep}.a' for dep in ('whisper', 'ggml', 'ggml-base', 'ggml-cpu'))
+                libraries.add('lib/libplanb-whisper-cpp-private.a')
+            elif windows:
+                libraries.add('lib/planb-whisper-cpp-private.lib')
+                whisper_runtime.add('bin/planb-whisper-cpp-private.dll')
+            else:
+                whisper_runtime.add('lib/libplanb-whisper-cpp-private.so')
+        genai = fields.get('whisper-genai', 'OFF')
+        require(genai in ('OFF', 'ON') and (genai == 'OFF' or openvino), 'Wrong Whisper GenAI build profile')
+        if genai == 'ON':
+            require(fields.get('whisper-json-archive-sha256') ==
+                    '4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187',
+                    'Wrong Whisper JSON source pin')
+            required.add(f'{SHARE}/nlohmann-json/LICENSE')
+        required.update(whisper_runtime)
         require(required.union(libraries) <= names, 'Missing SDK library, CMake files, headers or notices')
         require(fields.get('curl-version') == '8.24.0' and
                 fields.get('curl-archive-sha256') == 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174',
@@ -111,6 +141,6 @@ def verify_package(path, version, profile, providers):
                     'Incomplete static provider link dependencies')
         else:
             require(not fields.get('ort-runtime') and not fields.get('llama-archive-sha256') and
-                    not any(PurePosixPath(name).suffix in {'.so', '.dll'} for name in names),
+                    {name for name in names if PurePosixPath(name).suffix in {'.so', '.dll'}} == whisper_runtime,
                     'Unexpected runtime in the model-free profile')
     return fields

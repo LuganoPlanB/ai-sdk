@@ -3,6 +3,7 @@
 
 add_library(planb-ai-sdk STATIC src/llm_embed.cpp src/llm_rerank.cpp)
 add_library(PlanB::AI ALIAS planb-ai-sdk)
+add_library(PlanB::LLM ALIAS planb-ai-sdk)
 target_compile_features(planb-ai-sdk PUBLIC cxx_std_20)
 target_include_directories(planb-ai-sdk PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

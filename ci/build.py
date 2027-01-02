@@ -56,7 +56,7 @@ def check_package(archive, work, profile, version, providers, common):
         fixtures = root / 'fixtures'
         shutil.copytree(SOURCE / 'tests/installed', fixtures / 'installed')
         shutil.copytree(SOURCE / 'tests/distribution', fixtures / 'distribution')
-        for name in ('llm_c_api.c', 'models.cpp', 'query_commands.cpp'):
+        for name in ('llm_c_api.c', 'models.cpp', 'query_commands.cpp', 'whisper.cpp', 'whisper_linkage.cpp'):
             shutil.copyfile(SOURCE / 'tests' / name, fixtures / name)
         build = root / 'consumer'
         options = [f'-DPLANB_PACKAGE_VERSION={version}', f'-DPLANB_TEST_PREFIX={relocated}']
@@ -68,7 +68,9 @@ def check_package(archive, work, profile, version, providers, common):
         run('ctest', '--test-dir', build, '--no-tests=error', '--output-on-failure',
             '--output-junit', work / 'package-consumer.xml')
         if profile == 'linux-musl-x64':
-            for name in ('installed_models', 'installed_llm_c', 'installed_commands', 'installed_detail'):
+            for name in ('installed_models', 'installed_llm_c', 'installed_commands', 'installed_detail',
+                         'installed_whisper', 'installed_whisper_linkage', 'legacy/installed_legacy_ai',
+                         'legacy/installed_llm'):
                 result = run('readelf', '-lW', build / name, capture_output=True, text=True)
                 if any(segment in result.stdout.split() for segment in ('INTERP', 'DYNAMIC')):
                     raise ValueError(f'{name} has a dynamic loader or runtime dependencies')

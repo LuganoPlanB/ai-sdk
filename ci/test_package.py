@@ -36,6 +36,7 @@ class PackageValidation(unittest.TestCase):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
         payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS, *DETAIL_HEADERS,
                    f'lib/lib{SDK}.a', 'lib/libplanb-models.a', 'lib/libplanb-model-http.a',
+                   'lib/libplanb-whisper.a', f'{SHARE}/whisper.md',
                    f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE')}
         payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
         if missing:
@@ -103,6 +104,13 @@ class PackageValidation(unittest.TestCase):
     def test_models_library_required(self):
         with tempfile.TemporaryDirectory() as work:
             for name in ('lib/libplanb-models.a', 'lib/libplanb-model-http.a', f'{SHARE}/curl/LICENSE'):
+                with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'Missing SDK library'):
+                    path = self.write_fixture(work, missing=name)
+                    verify_package(path, '0.1.0', self.profile, False)
+
+    def test_whisper_component_required(self):
+        with tempfile.TemporaryDirectory() as work:
+            for name in ('include/planb/whisper.hpp', 'lib/libplanb-whisper.a', f'{SHARE}/whisper.md'):
                 with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'Missing SDK library'):
                     path = self.write_fixture(work, missing=name)
                     verify_package(path, '0.1.0', self.profile, False)

@@ -46,3 +46,18 @@ The Hub transport links the unmodified curl 8.24.0 source archive.
 Its SHA-256 is `fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174`.
 The original curl license is installed under `share/planb-ai-sdk/curl/LICENSE`.
 [curl source archive](https://curl.se/download/curl-8.24.0.tar.xz)
+
+The optional whisper.cpp adapter uses [whisper.cpp v1.9.6](
+https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990)
+at commit `96ec4d9823e9d0211944172da35f9f29134af990` with source archive SHA-256
+`4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7`.
+The build applies SDK changes to refuse failed explicit GPU initialization,
+disable external GGML plugin loading, and guard driverless Windows Vulkan
+registration. The MIT license ships under `share/planb-ai-sdk/whisper.cpp`.
+The SDK adapter submits normalized windows with zero backend offset and duration.
+The pinned upstream offset advisory remains unresolved.
+
+GenAI Whisper uses [nlohmann/json 3.12.0](
+https://github.com/nlohmann/json/tree/v3.12.0) from source archive SHA-256
+`4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187`.
+The MIT license ships under `share/planb-ai-sdk/nlohmann-json`.
