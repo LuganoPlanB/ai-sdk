@@ -10,7 +10,7 @@ on:
     inputs:
       version:
         type: string
-        default: '0.2.0'
+        default: '0.3.0'
       mode:
         type: string
         default: quick
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  VERSION: ${{ inputs.version || '0.2.0' }}
+  VERSION: ${{ inputs.version || '0.3.0' }}
   MODE: ${{ inputs.mode || 'quick' }}
 
 jobs:

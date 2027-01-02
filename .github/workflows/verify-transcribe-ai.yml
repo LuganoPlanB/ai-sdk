@@ -1,0 +1,25 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Transcribe SDK verification candidate
+run-name: Verify SDK b500c01a4512175ef12a4e647c675d184aa16639 (62)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sdk-profiles:
+    if: >-
+      github.event.pull_request.draft &&
+      github.repository_id == '1521047304' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'verify/transcribe-ai'
+    uses: ./.github/workflows/sdk-candidate.yml
+    with:
+      version: 0.3.0

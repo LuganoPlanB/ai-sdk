@@ -26,6 +26,49 @@ configured without the two archives reports `PLANB_LLM_PROVIDER_UNAVAILABLE`.
 On x64 the SDK verifies SSSE3, SSE4.1, SSE4.2 and POPCNT before loading the
 runtime. An older x64 CPU gets the same provider-unavailable diagnostic.
 
+## Typed ONNX sessions
+
+The pinned ONNX Runtime archive enables `PlanB::ONNX` and
+`<planb/onnx.hpp>`. This target also builds with no SentencePiece input. It
+shares runtime and provider setup with the text adapter.
+
+```cmake
+find_package(PlanBAI CONFIG REQUIRED COMPONENTS ONNX)
+target_link_libraries(my_client PRIVATE PlanB::ONNX)
+```
+
+Construct a `planb::onnx::Session` with the absolute SDK runtime path and a
+`Graph` containing the selected local graph and its trusted size and SHA-256
+pin. The runtime verifies the loaded library's origin and version before
+creating the environment. `runtime()` reports that origin and version.
+`available_providers()` lists providers built into the verified runtime.
+`selection()` reports the session's admitted provider and fallback outcome
+using the same options and status values as the text adapter.
+`inputs()` and `outputs()` return named tensor declarations with element types
+and dimensions. A symbolic dimension is reported as `-1`.
+`model_metadata(key)` returns a custom graph metadata value when present.
+
+Pass named tensors with concrete shapes to `run()`. Inputs borrow their
+storage for the duration of the call. Outputs arrive in the requested order
+and own the host storage behind their views. A view can feed a later run while
+its tensor is alive. The supported element types are float32, float16 bits,
+int64 and int32. Dynamic graph dimensions take concrete sizes on each call.
+The loader checks shape and storage consistency before invoking ORT.
+
+Give each external initializer file an `ExternalFile` with the exact portable
+location from the graph and its size and SHA-256 pin. Main graph dense
+initializers may reference the supplied files. The loader checks locations and
+byte ranges before supplying verified buffers directly to ORT. The graph and
+shards must stay inside the canonical graph directory or a trusted
+`external_root` supplied by the caller. A trusted Hub repository root can
+contain both the selected snapshot and the verified blobs it references.
+
+Setup and execution accept a stop token. ORT's cancellation flags are
+best-effort during synchronous calls. A stopped operation discards a late
+successful result. Hardware setup retains the timeout and busy behavior
+described below. Callers handle `planb::onnx::Error` for inference and provider
+failures, and `planb::llm::ModelError` for verification and cancellation.
+
 The embedder and reranker share an ONNX Runtime environment while sessions use
 the same loaded runtime. Before creating that environment, the SDK disables
 ONNX Runtime telemetry and then confirms suppression before configuring the
@@ -99,6 +142,42 @@ Store the SDK's provider signature with any persisted vectors. Keep vectors
 with different signatures in separate indexes and rebuild when the signature
 changes. The Search app manages its own profile selection and index lifecycle.
 [Online measurements from the Search extraction base](https://github.com/LuganoPlanB/search-sdk/blob/ce0fb2d59758ce6710824d5df8c6fd1cfe5c25bd/tools/rehearsal/online/README.md)
+
+### Shared OpenVINO setup
+
+Native SDK profiles export `PlanB::OpenVINO` and `<planb/openvino.hpp>`.
+
+```cmake
+find_package(PlanBAI CONFIG REQUIRED COMPONENTS OpenVINO)
+target_link_libraries(my_client PRIVATE PlanB::OpenVINO)
+```
+
+Give the runtime lease an absolute trusted bundle root and exact byte and
+SHA-256 pins for the core and its companions. Keep the lease alive until
+runtime objects are destroyed. Check loaded origins before explicit library
+loads and again after runtime and plugin setup. The Windows text adapter uses
+the matched C runtime with one requested GPU or NPU target. A separate GenAI
+consumer links its pinned C++ dependencies directly. The shared target has
+no link dependency on either OpenVINO package.
+
+`select()` accepts device discovery and initialization callbacks. It keeps
+requested order, tries visible GPU adapters by available INT8 GOPS when
+requested, and recognizes explicit IDs such as `GPU.1`. A reported CPU
+initialization failure can retry without the static pipeline property.
+The attempt carries the device-specific cache path, the NPU driver-compiler
+choice, and a separate CPU retry path. A model cache key isolates compile
+artifacts for different models. Applications that already own a versioned cache
+layout can use their established paths in the initialization callback.
+Cancellation is checked around synchronous discovery and setup. Selection
+reports requested, visible and admitted targets and any runtime execution
+devices reported by the backend. Operator placement requires separate evidence.
+
+To run the standalone model-free GenAI probe, configure a Release build with
+`BUILD_TESTING=ON` and `PLANB_TEST_OPENVINO_GENAI_ARCHIVE` set to the pinned
+native x64 archive documented in the source map. Run the tests with
+`ctest --test-dir <build> -C Release --no-tests=error -R '^openvino\\.' --output-on-failure`.
+The probe checks matched loaded origins and versions, registers the tokenizers
+extension and compiles a generated CPU graph without a speech model.
 
 ## Installed hardware providers
 

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -39,6 +40,9 @@ struct ModelStorage {
 using Environment = std::function<std::string(std::string_view)>;
 [[nodiscard]] ModelStorage model_storage(const ModelStorage& overrides = {},
                                          const Environment& environment = {});
+[[nodiscard]] bool hub_offline(bool requested = false, const Environment& environment = {});
+// HF_TOKEN takes precedence over HUGGINGFACE_HUB_TOKEN. Treat the result as secret.
+[[nodiscard]] std::string hub_token(const Environment& environment = {});
 [[nodiscard]] std::filesystem::path compiled_cache(const ModelStorage& storage,
                                                   std::string_view provider);
 
@@ -69,6 +73,23 @@ struct ResolvedModel {
                                           const std::filesystem::path& path_override = {},
                                           std::stop_token stop = {});
 
+enum class HubSnapshotPolicy { pinned_only, allow_verified_older };
+
+// Inspect the Hub cache directly. An exact selector can require its pinned
+// snapshot, while automatic selection can reuse other copies of the same bytes.
+[[nodiscard]] ResolvedModel resolve_hub_model(const ModelManifest& manifest, const std::filesystem::path& hub,
+                                              HubSnapshotPolicy policy = HubSnapshotPolicy::pinned_only,
+                                              std::stop_token stop = {});
+
+// Check required regular files for an existing legacy export whose hashes are
+// unavailable. The application supplies the required names and selects the model.
+[[nodiscard]] bool complete_model_export(const std::filesystem::path& directory,
+                                          std::span<const std::string_view> required_files,
+                                          std::stop_token stop = {});
+[[nodiscard]] std::optional<std::filesystem::path> find_hub_export(
+    std::string_view repository, const std::filesystem::path& hub,
+    std::span<const std::string_view> required_files, std::stop_token stop = {});
+
 enum class InstallPhase { waiting, transferring, verifying, ready };
 
 struct InstallProgress {
@@ -82,22 +103,27 @@ struct ModelInstallOptions {
     std::function<void(InstallProgress)> progress;
 };
 
-// Import copies a complete verified selection into a new shared snapshot.
+// Import verifies a complete selection and publishes it atomically, or reuses
+// an existing verified selection. Disjoint selections can share a revision.
 [[nodiscard]] ResolvedModel import_model(const ModelManifest& manifest, const ModelStorage& storage,
                                          const std::filesystem::path& source,
                                          const ModelInstallOptions& options = {});
 
 enum class DownloadConsent { withheld, granted };
+enum class ModelDestination { registry, hub };
 
 struct ModelAcquisitionOptions {
     DownloadConsent consent = DownloadConsent::withheld;
     bool offline = false;
     std::string bearer_token;
     ModelInstallOptions install;
+    ModelDestination destination = ModelDestination::registry;
+    // Set only when the pinned manifest represents the remote main ref.
+    bool publish_hub_main = false;
 };
 
 // Acquisition first tries local resolution. A network miss requires consent and
-// an online environment. The SDK's HTTPS transport is available on Windows.
+// an online environment. Hub acquisition uses the exact pinned snapshot.
 [[nodiscard]] ResolvedModel acquire_model(const ModelManifest& manifest, const ModelStorage& storage,
                                           const ModelAcquisitionOptions& options = {});
 

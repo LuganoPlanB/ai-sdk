@@ -1,0 +1,267 @@
+# Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Model-free SDK packages
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, profile: windows-x64}
+          - {os: ubuntu-24.04, profile: linux-native-x64}
+          - {os: ubuntu-24.04, profile: linux-musl-x64}
+          - {os: macos-15, profile: macos-arm64}
+          - {os: macos-15-intel, profile: macos-x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ inputs.version }}
+      MODE: candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set the native workspace
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'pa'
+          "SDK_WORK=$work" | Add-Content -LiteralPath $env:GITHUB_ENV
+      - run: python3 -B -m unittest discover -s ci -p 'test_*.py' -v
+        if: runner.os != 'Windows'
+      - run: python -B -m unittest discover -s ci -p 'test_*.py' -v
+        if: runner.os == 'Windows'
+      - name: Acquire the pinned Dyne toolchain
+        if: matrix.profile == 'linux-musl-x64'
+        id: dyne
+        uses: dyne/musl-action@abc4ba007dfe8305b78ca772445db4418090e64f
+        with:
+          target_arch: x86_64
+          version: v4.0.0
+          sha256: 53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac
+      - name: Linux native SDK and clean consumers
+        if: matrix.profile == 'linux-native-x64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev g++-14
+          CC=gcc-14 CXX=g++-14 python3 -B -m ci.build --mode "$MODE" --version "$VERSION" --revision "$GITHUB_SHA" --work "$SDK_WORK"
+      - name: Linux static musl SDK and clean consumers
+        if: matrix.profile == 'linux-musl-x64'
+        env:
+          CC: ${{ steps.dyne.outputs.CC }}
+          CXX: ${{ steps.dyne.outputs.CXX }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build
+          python3 -B -m ci.build --mode "$MODE" --version "$VERSION" --revision "$GITHUB_SHA" --work "$SDK_WORK" --musl
+      - name: macOS 15 native SDK and clean consumers
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          expected="${{ matrix.profile }}"
+          test "$(uname -m)" = "${expected#macos-}"
+          xcodebuild -version
+          command -v ninja >/dev/null || brew install ninja
+          brew list --versions openssl@3 || brew install openssl@3
+          OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          CC="$(xcrun --find clang)"
+          CXX="$(xcrun --find clang++)"
+          export OPENSSL_ROOT_DIR SDKROOT CC CXX
+          test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
+          python3 -B -m ci.build --mode "$MODE" --version "$VERSION" --revision "$GITHUB_SHA" --work "$SDK_WORK"
+      - name: Prepare Windows Vulkan build tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = '1.4.370.0'
+          $digest = '05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102'
+          $archive = Join-Path $env:RUNNER_TEMP "vulkan-$version.exe"
+          $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK-$version"
+          $url = "https://sdk.lunarg.com/sdk/download/$version/windows/vulkan_sdk.exe"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive -TimeoutSec 600 -ErrorAction Stop
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $digest) {
+            throw 'Vulkan SDK failed its pinned SHA-256 verification.'
+          }
+          $install = Start-Process -FilePath $archive -Wait -PassThru -ArgumentList @(
+            '--root', ('"' + $sdk + '"'), '--accept-licenses', '--default-answer',
+            '--confirm-command', 'install', 'copy_only=1')
+          if ($install.ExitCode -ne 0 -or !(Test-Path "$sdk/Bin/glslc.exe")) {
+            throw 'Vulkan SDK tool extraction failed.'
+          }
+          "VULKAN_SDK=$sdk" | Add-Content -LiteralPath $env:GITHUB_ENV
+      - name: Windows x64 SDK and clean consumers
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call ci\windows.cmd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: archive
+        with:
+          name: sdk-candidate-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: ${{ env.SDK_WORK }}/assets/planb-ai-sdk-${{ matrix.profile }}.zip*
+          if-no-files-found: error
+      - name: Record archive artifact identity
+        shell: pwsh
+        env:
+          ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
+        run: |
+          if ($env:ARCHIVE_ID -notmatch '^[1-9][0-9]*$') { throw 'Missing archive artifact ID' }
+          Set-Content -LiteralPath (Join-Path $env:SDK_WORK 'archive-artifact.txt') -Value $env:ARCHIVE_ID -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.profile == 'linux-native-x64'
+        with:
+          name: sdk-llama-source-${{ github.run_attempt }}
+          path: ${{ env.SDK_WORK }}/inputs/llama.cpp-b12169.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sdk-candidate-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.SDK_WORK }}/*.xml
+            ${{ env.SDK_WORK }}/*.log
+            ${{ env.SDK_WORK }}/manifest.lock
+            ${{ env.SDK_WORK }}/candidate.json
+            ${{ env.SDK_WORK }}/archive-artifact.txt
+            ${{ env.SDK_WORK }}/sdk/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  search:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, profile: linux-native-x64}
+          - {os: ubuntu-24.04, profile: linux-musl-x64}
+          - {os: windows-2025, profile: windows-x64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LuganoPlanB/search-app
+          ref: 5f10636f7aa0ad10784f0f19e3534b16eb4da269
+          path: _external/search
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sdk-candidate-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-input
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sdk-candidate-evidence-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sdk-evidence
+      - name: Prepare Search backend in scratch
+        shell: bash
+        run: |
+          prepare="$(pwd)/_external/search/ci/prepare.sh"
+          cd "$RUNNER_TEMP"
+          bash "$prepare"
+      - name: Acquire the pinned Dyne toolchain
+        if: matrix.profile == 'linux-musl-x64'
+        id: dyne
+        uses: dyne/musl-action@abc4ba007dfe8305b78ca772445db4418090e64f
+        with:
+          target_arch: x86_64
+          version: v4.0.0
+          sha256: 53d059be3b7ade7411c402fc57319400971490b4d4bc9b433a6f52e059c111ac
+      - name: Build and compare native Linux Search
+        if: matrix.profile == 'linux-native-x64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev g++-14
+          CC=gcc-14 CXX=g++-14 python3 -B -m ci.search_compat --search _external/search \
+            --profile "$PROFILE" --version "$VERSION" --revision "$GITHUB_SHA" \
+            --build-evidence "$RUNNER_TEMP/sdk-evidence/candidate.json" \
+            --candidate "$RUNNER_TEMP/sdk-input/planb-ai-sdk-$PROFILE.zip" \
+            --backend "$RUNNER_TEMP/build/ffssw.tar" --work "$RUNNER_TEMP/search-compat"
+      - name: Build and compare static Linux musl Search
+        if: matrix.profile == 'linux-musl-x64'
+        env:
+          CC: ${{ steps.dyne.outputs.CC }}
+          CXX: ${{ steps.dyne.outputs.CXX }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build
+          python3 -B -m ci.search_compat --search _external/search \
+            --profile "$PROFILE" --version "$VERSION" --revision "$GITHUB_SHA" \
+            --build-evidence "$RUNNER_TEMP/sdk-evidence/candidate.json" \
+            --candidate "$RUNNER_TEMP/sdk-input/planb-ai-sdk-$PROFILE.zip" \
+            --backend "$RUNNER_TEMP/build/ffssw.tar" --work "$RUNNER_TEMP/search-compat"
+      - name: Build and compare native Windows Search
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          python -B -m ci.search_compat --search _external/search --profile "%PROFILE%" --version "%VERSION%" --revision "%GITHUB_SHA%" --build-evidence "%RUNNER_TEMP%\sdk-evidence\candidate.json" --candidate "%RUNNER_TEMP%\sdk-input\planb-ai-sdk-%PROFILE%.zip" --backend "%RUNNER_TEMP%\build\ffssw.tar" --work "%RUNNER_TEMP%\search-compat"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sdk-search-compat-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/search-compat/*.json
+            ${{ runner.temp }}/search-compat/*.xml
+            ${{ runner.temp }}/search-compat/*.elf
+            ${{ runner.temp }}/search-compat/*/build/search/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  payload:
+    needs: [candidate, search]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: sdk-candidate-{windows-x64,linux-native-x64,linux-musl-x64,macos-arm64,macos-x86_64}-${{ github.run_attempt }}
+          path: raw
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sdk-llama-source-${{ github.run_attempt }}
+          path: raw
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: sdk-candidate-evidence-*-${{ github.run_attempt }}
+          path: evidence
+      - name: Verify the payload and bind dependency pins to hosted artifacts
+        run: |
+          (cd raw && sha256sum --strict --check planb-ai-sdk-*.zip.sha256)
+          mkdir dist
+          cp raw/*.zip raw/llama.cpp-b12169.tar.gz dist/
+          python3 -B -m ci.release --revision "$GITHUB_SHA" --version "$VERSION" --dist dist \
+            --evidence evidence --pins-output "$RUNNER_TEMP/dependency-table.json" --github-repository "$GITHUB_REPOSITORY" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sdk-release-payload-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sdk-dependency-table-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-table.json
+          if-no-files-found: error

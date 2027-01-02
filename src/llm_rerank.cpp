@@ -190,7 +190,7 @@ planb_llm_status planb_llm_rerank(const planb_llm_reranker* reranker, planb_llm_
         auto tokens = detail::mmarco_batch(reranker->tokenizer, detail::utf8_view(query), input, stop);
         const auto prediction = reranker->ort->run(tokens, "logits", stop);
         const std::array<int64_t, 2> shape{tokens.shape[0], 1};
-        copy_logits(reranker->ort->output(*prediction, shape));
+        copy_logits(reranker->ort->output(prediction, shape));
     });
 #else
     return PLANB_LLM_PROVIDER_UNAVAILABLE;

@@ -93,8 +93,10 @@ private:
 #endif
 
 void read_and_verify(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop,
-                     std::span<unsigned char> output) {
+                     std::vector<unsigned char>* output, const HashProgress& progress = {}) {
     check_stop(stop);
+    if (expected.sha256.size() != 64 || expected.sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw ModelError(ModelErrorCode::invalid_manifest, "Model file requires a lowercase SHA-256 pin.");
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error) || error ||
         std::filesystem::file_size(file, error) != expected.bytes || error)
@@ -103,6 +105,8 @@ void read_and_verify(const std::filesystem::path& file, const ModelFile& expecte
     std::ifstream input(file, std::ios::binary);
     if (!input)
         throw ModelError(ModelErrorCode::storage, "Cannot read model file.");
+    if (output)
+        output->resize(static_cast<std::size_t>(expected.bytes));
 
     Sha256 hash;
     std::array<unsigned char, 64 * 1024> buffer{};
@@ -110,11 +114,13 @@ void read_and_verify(const std::filesystem::path& file, const ModelFile& expecte
     while (remaining != 0) {
         check_stop(stop);
         const auto count = std::min<std::uint64_t>(remaining, buffer.size());
-        auto* bytes = output.empty() ? buffer.data() : output.data() + (expected.bytes - remaining);
+        auto* bytes = output ? output->data() + (expected.bytes - remaining) : buffer.data();
         if (!input.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(count)))
             throw ModelError(ModelErrorCode::integrity, "Model file ended before its pinned size.");
         hash.add(bytes, static_cast<std::size_t>(count));
         remaining -= count;
+        if (progress)
+            progress(expected.bytes - remaining);
     }
     if (input.peek() != std::char_traits<char>::eof() || input.bad())
         throw ModelError(ModelErrorCode::integrity, "Model file changed size during verification.");
@@ -131,16 +137,20 @@ void read_and_verify(const std::filesystem::path& file, const ModelFile& expecte
 } // namespace
 
 void verify_file(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop) {
-    read_and_verify(file, expected, stop, {});
+    read_and_verify(file, expected, stop, nullptr);
+}
+
+void verify_file_with_progress(const std::filesystem::path& file, const ModelFile& expected,
+                               std::stop_token stop, const HashProgress& progress) {
+    read_and_verify(file, expected, stop, nullptr, progress);
 }
 
 std::vector<unsigned char> read_verified_file(const std::filesystem::path& file,
                                               const ModelFile& expected, std::stop_token stop) {
     if (expected.bytes > std::vector<unsigned char>().max_size())
         throw ModelError(ModelErrorCode::storage, "Pinned model is too large to load.");
-    check_stop(stop);
-    std::vector<unsigned char> bytes(static_cast<std::size_t>(expected.bytes));
-    read_and_verify(file, expected, stop, bytes);
+    std::vector<unsigned char> bytes;
+    read_and_verify(file, expected, stop, &bytes);
     return bytes;
 }
 
