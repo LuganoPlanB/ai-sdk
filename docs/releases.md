@@ -17,11 +17,14 @@ The archives contain headers, CMake files, static libraries, licenses and a
 dependency pins, installed runtime paths and full per-file SHA-256 inventory.
 ONNX Runtime is loaded from `bin/onnxruntime.dll` on Windows and
 `lib/planb-ai-sdk/libonnxruntime.so` on native Linux. Keep each runtime with its
-provider support library. Linux consumers also need a matching OpenSSL Crypto
-development library. Use a musl OpenSSL static library for fully static links.
+provider support library. Native HTTPS uses the included pinned static curl
+transport. Linux consumers also need matching OpenSSL SSL and Crypto
+development libraries. Use musl OpenSSL static libraries for fully static links.
 Model weights are distributed separately. Each ZIP includes dependency notices.
 The release includes the pinned llama.cpp source. GitHub provides the SDK
-source under **Source code** for the release tag. For
+source under **Source code** for the release tag. The curl source archive
+and digest are recorded in [the source map](provenance.md) and the ZIP's
+manifest. For
 [Google SentencePiece v0.2.1](https://github.com/google/sentencepiece/releases/tag/v0.2.1),
 use the [exact source distribution](https://files.pythonhosted.org/packages/source/s/sentencepiece/sentencepiece-0.2.1.tar.gz)
 and verify its [pinned digest](cpu-inference.md).

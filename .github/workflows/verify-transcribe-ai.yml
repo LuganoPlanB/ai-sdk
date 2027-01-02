@@ -22,6 +22,7 @@ jobs:
     uses: ./.github/workflows/checks.yml
     with:
       mode: release
+      version: 0.3.0
 
   windows-extracted:
     needs: release-checks
@@ -39,19 +40,29 @@ jobs:
       - name: Verify the candidate and extract its Windows ZIP
         shell: pwsh
         run: |
-          $candidate = '46aec6279670c20a5d734818bf7fec3bbcfdf178'
-          $candidateTree = git rev-parse "${candidate}^{tree}"
-          if ($LASTEXITCODE -ne 0 -or $candidateTree -cne '07d61b969578e2ac45bd06b09fb1d6d1b1b95745') {
-            throw 'The verification candidate tree is unavailable or has changed.'
-          }
-          git diff --exit-code $candidate $env:GITHUB_SHA -- . ':(exclude).github/workflows/verify-transcribe-ai.yml'
-          if ($LASTEXITCODE -ne 0) { throw 'The tested tree differs outside the verification workflow.' }
           $testedRevision = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $testedRevision -cne $env:GITHUB_SHA) {
             throw 'The fixture source differs from the release job revision.'
           }
           $testedTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expectedTree = '9f4571b545e46830c82085d4de2ed78d21c58e01'
+          $candidateIndex = Join-Path $env:RUNNER_TEMP ("transcribe-sdk-" + [guid]::NewGuid() + ".index")
+          $previousIndex = $env:GIT_INDEX_FILE
+          try {
+            $env:GIT_INDEX_FILE = $candidateIndex
+            git read-tree HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read the tested tree into the temporary index.' }
+            git update-index --force-remove -- .github/workflows/verify-transcribe-ai.yml
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot exclude the verification workflow from the temporary index.' }
+            $candidateTree = git write-tree
+            if ($LASTEXITCODE -ne 0 -or $candidateTree -cne $expectedTree) {
+              throw 'The tested tree differs outside the verification workflow.'
+            }
+          } finally {
+            $env:GIT_INDEX_FILE = $previousIndex
+            Remove-Item -LiteralPath $candidateIndex -Force -ErrorAction SilentlyContinue
+          }
 
           $root = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-extracted'
           $archive = Join-Path $env:RUNNER_TEMP 'transcribe-sdk-assets/planb-ai-sdk-windows-x64.zip'
@@ -60,7 +71,7 @@ jobs:
           import sys
           from ci.package import verify_package
 
-          manifest = verify_package(Path(sys.argv[1]), "0.2.0", "windows-x64", True)
+          manifest = verify_package(Path(sys.argv[1]), "0.3.0", "windows-x64", True)
           if manifest.get("source-revision") != sys.argv[2]:
               raise ValueError("Windows SDK package was built from a different revision")
           '@ | python -B - $archive $env:GITHUB_SHA
@@ -104,7 +115,7 @@ jobs:
             where.exe /q %%i && (echo Unexpected Python executable on the consumer PATH: %%i & exit /b 1)
           )
           echo Python interpreter and launcher are absent from the consumer PATH.
-          "%SDK_CMAKE%" -S fixtures\installed -B consumer -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release "-DPLANB_PACKAGE_VERSION=0.2.0" "-DPLANB_TEST_PREFIX=%ROOT%\relocated" "-DPLANB_TEST_AI_RUNTIME=%ROOT%\relocated\bin\onnxruntime.dll" || exit /b 1
+          "%SDK_CMAKE%" -S fixtures\installed -B consumer -G Ninja "-DCMAKE_MAKE_PROGRAM=%SDK_NINJA%" -DCMAKE_BUILD_TYPE=Release "-DPLANB_PACKAGE_VERSION=0.3.0" "-DPLANB_TEST_PREFIX=%ROOT%\relocated" "-DPLANB_TEST_AI_RUNTIME=%ROOT%\relocated\bin\onnxruntime.dll" || exit /b 1
           "%SDK_CMAKE%" --build consumer --parallel 2 --verbose || exit /b 1
           dumpbin.exe /DEPENDENTS consumer\installed_models.exe > evidence\models-dependencies.txt || exit /b 1
           "%SDK_CTEST%" --test-dir consumer --no-tests=error --output-on-failure --output-junit "%ROOT%\evidence\consumer.xml" || exit /b 1
@@ -116,7 +127,8 @@ jobs:
           [xml] $result = Get-Content -LiteralPath $path -Raw
           $expected = @(
             'ai.distribution-missing-model', 'ai.installed-c', 'ai.installed-command-fallback',
-            'ai.installed-detail', 'ai.installed-import', 'ai.installed-resolver', 'ai.installed-siblings'
+            'ai.installed-detail', 'ai.installed-import', 'ai.installed-legacy-export',
+            'ai.installed-resolver', 'ai.installed-siblings'
           )
           $cases = @($result.testsuite.testcase)
           $names = @($cases | ForEach-Object { $_.name } | Sort-Object)

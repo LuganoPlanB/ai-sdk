@@ -67,9 +67,14 @@ def verify_package(path, version, profile, providers):
                 require(file_digest(stream, 'sha256').hexdigest() == digest, f'Package digest mismatch: {name}')
 
         windows = profile == 'windows-x64'
-        libraries = {f'lib/{name}.lib' if windows else f'lib/lib{name}.a' for name in (SDK, 'planb-models')}
-        required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
+        libraries = {f'lib/{name}.lib' if windows else f'lib/lib{name}.a'
+                     for name in (SDK, 'planb-models', 'planb-model-http')}
+        required = {f'{SHARE}/LICENSE', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE',
+                    *PUBLIC_HEADERS, *DETAIL_HEADERS, *PACKAGE_FILES}
         require(required.union(libraries) <= names, 'Missing SDK library, CMake files, headers or notices')
+        require(fields.get('curl-version') == '8.24.0' and
+                fields.get('curl-archive-sha256') == 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174',
+                'Wrong model transport source pin')
         forbidden = ('ffssw', 'planbsearch', 'planb-search', 'recoll')
         require(not any(term in name.lower() for term in forbidden for name in names), 'Search dependency in AI package')
         require({name for name in names if name.startswith('include/')} == PUBLIC_HEADERS | DETAIL_HEADERS, 'Unexpected SDK header')

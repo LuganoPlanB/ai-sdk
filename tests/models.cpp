@@ -3,6 +3,7 @@
 
 #include <planb/models.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -11,6 +12,11 @@
 #include <random>
 #include <stdexcept>
 #include <thread>
+
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace planb::llm;
@@ -117,6 +123,39 @@ void locations() {
     values.erase("HF_HOME");
     require(model_storage({}, environment).hub == home / ".cache" / "huggingface" / "hub",
             "Wrong Transcribe-compatible default.");
+#ifdef _WIN32
+    values.erase("LOCALAPPDATA");
+    require(model_storage({}, environment).registry == home / "AppData" / "Local" / "local-ai" / "models",
+            "Missing LOCALAPPDATA did not use the Windows user profile.");
+    values.erase("USERPROFILE");
+    values["HOMEDRIVE"] = "D:";
+    values["HOMEPATH"] = "\\Users\\fixture";
+    require(model_storage({}, environment).hub == fs::path("D:\\Users\\fixture") / ".cache" / "huggingface" / "hub",
+            "Windows drive and home path were not combined.");
+    values.erase("HOMEPATH");
+    require(model_storage({}, environment).hub.empty(), "Incomplete Windows home became a cache root.");
+#else
+    values.erase("XDG_DATA_HOME");
+    require(model_storage({}, environment).registry == home / ".local" / "share" / "local-ai" / "models",
+            "Missing XDG_DATA_HOME did not use the POSIX home.");
+    values.erase("HOME");
+    const auto* account = getpwuid(getuid());
+    require(account && account->pw_dir && *account->pw_dir, "POSIX test account has no home directory.");
+    require(model_storage({}, environment).hub == fs::path(account->pw_dir) / ".cache" / "huggingface" / "hub",
+            "Missing HOME did not fall back to the POSIX account.");
+#endif
+    require(!hub_offline(false, environment) && hub_offline(true, environment), "Explicit offline flag was ignored.");
+    values["HF_HUB_OFFLINE"] = "0";
+    values["TRANSFORMERS_OFFLINE"] = "TrUe";
+    require(hub_offline(false, environment), "False Hub flag masked true Transformers flag.");
+    values["HF_HUB_OFFLINE"] = "On";
+    values["TRANSFORMERS_OFFLINE"] = "off";
+    require(hub_offline(false, environment), "False Transformers flag masked true Hub flag.");
+    require(hub_token(environment).empty(), "Missing token did not yield an empty credential.");
+    values["HUGGINGFACE_HUB_TOKEN"] = "stub-legacy";
+    require(hub_token(environment) == "stub-legacy", "Legacy token override was ignored.");
+    values["HF_TOKEN"] = "stub-current";
+    require(hub_token(environment) == "stub-current", "HF_TOKEN did not take precedence.");
     require(compiled_cache(storage, "onnx") == fs::canonical(fixture.root) / storage.compiled.lexically_relative(fixture.root) / "onnx",
             "Wrong compiled state directory.");
     require(compiled_cache(storage, "cpu") != compiled_cache(storage, "onnx"), "Providers overlap.");
@@ -146,6 +185,9 @@ void resolution() {
     require(fs::equivalent(found.files.front(), snapshot / weights.name) &&
             fs::last_write_time(snapshot / weights.name) == before &&
             !fs::exists(storage.registry), "Existing weights were copied or modified.");
+    const auto direct = resolve_hub_model(multi, storage.hub);
+    require(direct.files == found.files && direct.snapshot_revision == found.snapshot_revision,
+            "Hub-only and registry-capable consumers resolved different files.");
 
     write(explicit_file, "abc");
     found = resolve_model(single, storage, explicit_file);
@@ -167,6 +209,14 @@ void resolution() {
     found = resolve_model(multi, storage);
     require(found.snapshot_revision == moved && fs::equivalent(found.files.front(), legacy / weights.name),
             "Verified moved snapshot was not reused in place.");
+    require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_hub_model(multi, storage.hub); });
+    require(resolve_hub_model(multi, storage.hub, HubSnapshotPolicy::allow_verified_older).files == found.files,
+            "Automatic Hub selection did not reuse verified older files.");
+#ifndef _WIN32
+    fs::create_directory_symlink(legacy, snapshot);
+    require_error(ModelErrorCode::integrity, [&] { (void)resolve_hub_model(multi, storage.hub); });
+    fs::remove(snapshot);
+#endif
     write(snapshot / weights.name, "abd");
     require_error(ModelErrorCode::integrity, [&] { (void)resolve_model(single, storage); });
     fs::remove(snapshot / weights.name);
@@ -180,6 +230,7 @@ void resolution() {
     require(found.snapshot_revision == moved, "A blob digest in a filename was trusted by itself.");
     write(blob, "abc");
     require(resolve_model(single, storage).source == ModelSource::hub_blob, "Verified legacy blob was ignored.");
+    require_error(ModelErrorCode::cache_miss, [&] { (void)resolve_hub_model(single, storage.hub); });
 
 #ifndef _WIN32
     fs::create_symlink(fs::path("../../blobs") / weights.sha256, snapshot / weights.name);
@@ -208,6 +259,57 @@ void resolution() {
     std::stop_source stop;
     stop.request_stop();
     require_error(ModelErrorCode::cancelled, [&] { (void)resolve_model(single, storage, {}, stop.get_token()); });
+}
+
+void legacy_exports() {
+    Fixture fixture;
+    constexpr std::array<std::string_view, 3> names{"weights.bin", "config.json", "sub/encoder.xml"};
+    const auto hub = fixture.root / u8"caf\u00e9";
+    const auto repo = hub / "models--fixtures--export";
+    const auto snapshots = repo / "snapshots";
+    const auto preferred = snapshots / "ref-selected";
+    const auto recent = snapshots / "most-recent";
+    const auto partial = snapshots / "partial";
+    const auto ref = repo / "refs" / "main";
+    for (const auto& directory : {preferred, recent, snapshots / ".partial-fixture"}) {
+        for (const auto name : names)
+            write(directory / name, "synthetic");
+    }
+    write(partial / names[0], "synthetic");
+    write(partial / names[1], "synthetic");
+    fs::create_directories(partial / names[2]);
+    fs::last_write_time(preferred, fs::last_write_time(recent) - std::chrono::hours(24));
+    const auto find = [&] { return find_hub_export("fixtures/export", hub, names); };
+    require(complete_model_export(preferred, names) && !complete_model_export(partial, names),
+            "Legacy local export must contain all required regular files.");
+    write(ref, "ref-selected");
+    require(find() == fs::canonical(preferred), "refs/main lost priority to the newest export.");
+    for (const auto* stale : {"missing", "partial", "../outside", "D:drive", ".partial-fixture", "ref-selected\n"}) {
+        write(ref, stale);
+        require(find() == fs::canonical(recent), "Stale or invalid ref displaced a complete export.");
+    }
+    const std::string oversized(256, 'x');
+    write(ref, oversized.c_str());
+    require(find() == fs::canonical(recent), "Oversized ref displaced a complete export.");
+#ifndef _WIN32
+    const auto blob = repo / "blobs" / "fixture";
+    write(blob, "synthetic");
+    fs::remove(preferred / names[0]);
+    fs::create_symlink(blob, preferred / names[0]);
+    write(ref, "ref-selected");
+    require(find() == fs::canonical(preferred), "Standard Hub blob link was not reused for a legacy export.");
+    const auto outside = fixture.root / "outside";
+    write(outside, "synthetic");
+    fs::remove(preferred / names[0]);
+    fs::create_symlink(outside, preferred / names[0]);
+    require(find() == fs::canonical(recent), "Legacy export used a file outside its Hub repository.");
+#endif
+    fs::remove_all(preferred);
+    fs::remove_all(recent);
+    require(!find(), "Partial or staged export appeared ready.");
+    constexpr std::array<std::string_view, 1> unsafe{"../escaped"};
+    require_error(ModelErrorCode::invalid_manifest, [&] { (void)complete_model_export(partial, unsafe); });
+    require_error(ModelErrorCode::invalid_manifest, [&] { (void)find_hub_export("../export", hub, names); });
 }
 
 void local_import() {
@@ -500,6 +602,8 @@ int main(int argc, char** argv) {
             locations();
         else if (mode == "resolution")
             resolution();
+        else if (mode == "legacy-exports")
+            legacy_exports();
         else if (mode == "import")
             local_import();
         else if (mode == "siblings") {

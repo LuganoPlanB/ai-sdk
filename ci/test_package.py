@@ -35,7 +35,8 @@ class PackageValidation(unittest.TestCase):
                       newline='\n', inventory_marker='[files]', invalid_checksum=False):
         license_file = Path(__file__).resolve().parents[1] / 'LICENSE'
         payload = {name: b'fixture' for name in (*PACKAGE_FILES, *PUBLIC_HEADERS, *DETAIL_HEADERS,
-                   f'lib/lib{SDK}.a', 'lib/libplanb-models.a', f'{SHARE}/NOTICE', f'{SHARE}/provenance.md')}
+                   f'lib/lib{SDK}.a', 'lib/libplanb-models.a', 'lib/libplanb-model-http.a',
+                   f'{SHARE}/NOTICE', f'{SHARE}/provenance.md', f'{SHARE}/curl/LICENSE')}
         payload[f'{SHARE}/LICENSE'] = license_file.read_bytes()
         if missing:
             del payload[missing]
@@ -50,6 +51,8 @@ class PackageValidation(unittest.TestCase):
             payload[f'lib/lib{SDK}.a'] = b'mismatched fixture'
         payload['manifest.lock'] = (
             f'manifest-schema=1\npackage={SDK}\npackage-version=0.1.0\nprofile={self.profile}\n'
+            'curl-version=8.24.0\n'
+            'curl-archive-sha256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174\n'
             f'ai-abi=1\nmodel-distribution=external\nconfiguration=Release\n\n{inventory_marker}\n{inventory}'
         ).replace('\n', newline)
         path = Path(directory) / f'{SDK}-{self.profile}.zip'
@@ -99,9 +102,10 @@ class PackageValidation(unittest.TestCase):
 
     def test_models_library_required(self):
         with tempfile.TemporaryDirectory() as work:
-            path = self.write_fixture(work, missing='lib/libplanb-models.a')
-            with self.assertRaisesRegex(ValueError, 'Missing SDK library'):
-                verify_package(path, '0.1.0', self.profile, False)
+            for name in ('lib/libplanb-models.a', 'lib/libplanb-model-http.a', f'{SHARE}/curl/LICENSE'):
+                with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'Missing SDK library'):
+                    path = self.write_fixture(work, missing=name)
+                    verify_package(path, '0.1.0', self.profile, False)
 
     def test_release_links_sdk_and_sentencepiece_sources(self):
         revision = 'a' * 40

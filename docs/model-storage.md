@@ -33,11 +33,25 @@ a complete older snapshot, after checking every expected byte count and
 digest. It reports the actual snapshot revision when known. A ref or blob
 name by itself establishes no integrity.
 
+For an exact Hub selector, use `resolve_hub_model` with its default
+`HubSnapshotPolicy::pinned_only`. It checks the specified Hub snapshot
+directly. A caller selecting a default model can opt into
+`allow_verified_older` to reuse an identical verified blob or older snapshot.
+Applications can check a local legacy export with `complete_model_export` or
+find one in a Hub repository with `find_hub_export`. Supply the required
+relative file names. Hub discovery tries the portable `refs/main` target first
+and then the newest complete snapshot. Symlinked files in Hub snapshots must
+resolve within the repository. Legacy checks establish that all required
+regular files are readable. Use a digest manifest when verifying pinned
+bytes.
+
 The Windows registry defaults to `%LOCALAPPDATA%/local-ai/models`. On Linux
 it defaults to `$XDG_DATA_HOME/local-ai/models` or
 `$HOME/.local/share/local-ai/models`. The Hub precedence is an explicit
 override, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME/hub`, then
-`.cache/huggingface/hub` in the user's home. Use `model_storage` for
+`.cache/huggingface/hub` in the user's home. Windows uses `USERPROFILE`, then
+`HOMEDRIVE` plus `HOMEPATH`. POSIX uses `HOME`, then the process account's
+home directory. Use `model_storage` for
 defaults and configure explicit roots when applications share storage.
 Resolution only reads local files. It does not create, copy or alter weights.
 Treat its paths as local files that must stay stable from verification through
@@ -58,12 +72,32 @@ offline. The registry publishes the license text as `.planb-notice.txt` alongsid
 the verified weights.
 
 `acquire_model` first tries to reuse verified local data. On a cache miss the
-Windows SDK fetches the exact manifest files from the pinned Hugging Face
-revision over HTTPS only after the caller passes `DownloadConsent::granted`.
-The portable Linux build supports local resolution and import. Turning on
+SDK fetches the exact manifest files from the pinned Hugging Face revision over
+native HTTPS after the caller passes `DownloadConsent::granted`. Turning on
 `offline`, `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE` prevents acquisition and
-returns local remediation for a miss. The optional bearer token goes to the
-Hugging Face origin only. It is omitted from progress, notices and diagnostics.
+returns local remediation for a miss. `hub_offline` combines these settings for
+all callers. A true value in either variable keeps the operation offline.
+An explicit bearer token takes precedence over `HF_TOKEN`, then
+`HUGGINGFACE_HUB_TOKEN`. `hub_token` resolves the two environment variables.
+The optional credential goes to the Hugging Face origin only and is omitted
+from progress, notices and diagnostics.
+
+The default acquisition destination is the SDK registry. Select
+`ModelDestination::hub` to acquire the exact pinned file set under the
+existing Hub `models--owner--name/snapshots/<commit>/` layout. Pass
+`publish_hub_main = true` only when the pinned manifest represents the
+repository's main ref. The SDK writes the ref atomically after verifying and
+publishing every requested file. An offline cache hit reads the verified set
+in place. Legacy export callers can pass one manifest containing their full
+file set, with one byte count and SHA-256 per file.
+
+Hub writers use the same persistent `.native-download.lock` as legacy
+Transcribe. Interrupted prefixes stay under `.planb-downloads` inside the
+repository and resume using a validated byte range. If the server ignores
+the range, the file starts again at zero. Integrity failures discard the
+bad staged file. All requested files are verified before any publication.
+A new revision is published with one directory rename. Extending an existing
+revision preserves its verified files and publishes only missing files.
 
 The shared registry must be separate from the Hub and compiled-state directories.
 Installs of the same revision coordinate through an OS file lock. The installer
@@ -81,8 +115,9 @@ Keep lock files in place so multiple applications coordinate on the same entry.
 `ModelInstallOptions` accepts a stop token and a progress observer. The observer
 receives phase changes and throttled byte counts for the pinned file set. Observer
 exceptions are ignored. Request cancellation through the stop token. An active
-Windows network call observes cancellation after it returns or reaches its
-I/O timeout. Keep the shared registry outside application installation paths
+transfer checks for cancellation while waiting for network data. When a server
+ignores a saved byte range, the byte count resets for that file's next attempt.
+Keep the shared registry outside application installation paths
 so removing an app or its provider state preserves reusable snapshots.
 
 Cache semantics reference `native/models.cpp`, `native/hub_download.cpp`

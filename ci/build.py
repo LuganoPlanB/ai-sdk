@@ -35,11 +35,13 @@ def toolchain(musl):
             raise ValueError(f'Wrong compiler target: {target}')
     root = compilers[0].parents[2] / 'x86_64-linux-musl'
     crypto = root / 'lib/libcrypto.a'
-    if not crypto.is_file() or not (root / 'include/openssl/evp.h').is_file():
+    ssl = root / 'lib/libssl.a'
+    if not crypto.is_file() or not ssl.is_file() or not (root / 'include/openssl/evp.h').is_file():
         raise ValueError('The pinned musl toolchain lacks its OpenSSL inputs')
     return ['-DCMAKE_SYSTEM_NAME=Linux', '-DCMAKE_SYSTEM_PROCESSOR=x86_64',
             '-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON', '-DOPENSSL_USE_STATIC_LIBS=TRUE',
             f'-DOPENSSL_INCLUDE_DIR={root / "include"}', f'-DOPENSSL_CRYPTO_LIBRARY={crypto}',
+            f'-DOPENSSL_SSL_LIBRARY={ssl}',
             '-DCMAKE_EXE_LINKER_FLAGS=-static']
 
 

@@ -93,7 +93,7 @@ private:
 #endif
 
 void read_and_verify(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop,
-                     std::span<unsigned char> output) {
+                     std::span<unsigned char> output, const HashProgress& progress = {}) {
     check_stop(stop);
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error) || error ||
@@ -115,6 +115,8 @@ void read_and_verify(const std::filesystem::path& file, const ModelFile& expecte
             throw ModelError(ModelErrorCode::integrity, "Model file ended before its pinned size.");
         hash.add(bytes, static_cast<std::size_t>(count));
         remaining -= count;
+        if (progress)
+            progress(expected.bytes - remaining);
     }
     if (input.peek() != std::char_traits<char>::eof() || input.bad())
         throw ModelError(ModelErrorCode::integrity, "Model file changed size during verification.");
@@ -132,6 +134,11 @@ void read_and_verify(const std::filesystem::path& file, const ModelFile& expecte
 
 void verify_file(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop) {
     read_and_verify(file, expected, stop, {});
+}
+
+void verify_file_with_progress(const std::filesystem::path& file, const ModelFile& expected,
+                               std::stop_token stop, const HashProgress& progress) {
+    read_and_verify(file, expected, stop, {}, progress);
 }
 
 std::vector<unsigned char> read_verified_file(const std::filesystem::path& file,

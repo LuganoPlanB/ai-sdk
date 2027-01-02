@@ -11,6 +11,7 @@ add_executable(installed_models ../models.cpp)
 set_target_properties(installed_models PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(installed_models PRIVATE PlanB::Models)
 add_test(NAME ai.installed-resolver COMMAND installed_models resolution)
+add_test(NAME ai.installed-legacy-export COMMAND installed_models legacy-exports)
 add_test(NAME ai.installed-import COMMAND installed_models import)
 add_test(NAME ai.installed-siblings COMMAND installed_models siblings)
 

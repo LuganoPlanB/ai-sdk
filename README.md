@@ -10,7 +10,7 @@ ctest --test-dir build/native --no-tests=error --output-on-failure
 cmake --install build/native --prefix "$PWD/build/prefix"
 ```
 
-On Linux, build and consume the SDK with the OpenSSL Crypto development library.
+On Linux, build and consume the SDK with the OpenSSL SSL and Crypto development libraries.
 Point CMake at the install prefix with `CMAKE_PREFIX_PATH` when configuring a consumer.
 
 ```cmake

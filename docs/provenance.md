@@ -21,3 +21,8 @@ AI-only build was selected with `PLANB_BUILD_SEARCH=OFF`.
 The existing dependency and model pins remain in the build scripts, model
 manifests and backend source. The install includes the enabled backends’
 third-party licenses. The original copyright and SPDX declarations are retained.
+
+The Hub transport links the unmodified curl 8.24.0 source archive.
+Its SHA-256 is `fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174`.
+The original curl license is installed under `share/planb-ai-sdk/curl/LICENSE`.
+[curl source archive](https://curl.se/download/curl-8.24.0.tar.xz)

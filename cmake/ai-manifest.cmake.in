@@ -20,6 +20,8 @@ ort-shared-runtime-sha256=@ort_shared_digest@
 sentencepiece-archive-sha256=@spm_archive_sha256@
 llama-archive-sha256=@llama_sha256@
 openvino-headers=@ai_openvino_headers@
+curl-version=@PLANB_MODEL_CURL_VERSION@
+curl-archive-sha256=@PLANB_MODEL_CURL_SHA256@
 model-distribution=external
 ]=])
 if(NOT "@ort_binary@" STREQUAL "")

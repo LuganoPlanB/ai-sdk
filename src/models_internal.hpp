@@ -22,6 +22,9 @@ void require_disjoint_registry_selection(const ModelManifest& manifest, const st
                                          std::stop_token stop);
 void check_stop(std::stop_token stop);
 void verify_file(const std::filesystem::path& file, const ModelFile& expected, std::stop_token stop);
+using HashProgress = std::function<void(std::uint64_t)>;
+void verify_file_with_progress(const std::filesystem::path& file, const ModelFile& expected,
+                               std::stop_token stop, const HashProgress& progress);
 [[nodiscard]] std::vector<unsigned char> read_verified_file(const std::filesystem::path& file,
                                                            const ModelFile& expected, std::stop_token stop);
 
