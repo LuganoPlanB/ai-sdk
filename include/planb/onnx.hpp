@@ -69,6 +69,14 @@ struct RuntimeInfo {
     std::string version;
 };
 
+enum class ElementType { float32, float16, int64, int32, unsupported };
+
+struct TensorInfo {
+    std::string name;
+    ElementType element;
+    std::vector<std::int64_t> shape; // Symbolic dimensions are reported as -1.
+};
+
 class Session {
 public:
     // The absolute runtime path must point to the exact SDK-pinned library in
@@ -82,6 +90,9 @@ public:
     [[nodiscard]] std::vector<std::string> available_providers() const;
     [[nodiscard]] std::string_view provider() const noexcept;
     [[nodiscard]] planb_llm_selection selection() const noexcept;
+    [[nodiscard]] std::vector<TensorInfo> inputs() const;
+    [[nodiscard]] std::vector<TensorInfo> outputs() const;
+    [[nodiscard]] std::optional<std::string> model_metadata(std::string_view key) const;
 
     // Borrows inputs for this call. Results own host tensors in the requested
     // output order and remain valid after the session is destroyed.

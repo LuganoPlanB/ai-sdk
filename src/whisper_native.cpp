@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "whisper_native.hpp"
+#if PLANB_WHISPER_HAS_ONNX
+#include "whisper_onnx.hpp"
+#endif
 
 namespace planb::whisper {
 
@@ -11,6 +14,8 @@ bool available(Backend backend) noexcept {
         return PLANB_WHISPER_HAS_GENAI;
     case Backend::whisper_cpp:
         return PLANB_WHISPER_HAS_CPP;
+    case Backend::onnx:
+        return PLANB_WHISPER_HAS_ONNX;
     }
     return false;
 }
@@ -44,6 +49,20 @@ Batch open(const WhisperCppOptions& options, std::stop_token stop) {
     return Batch([&](std::stop_token token) { return detail::make_whisper_cpp(options, token); }, stop);
 #else
     throw std::runtime_error("This SDK build does not include whisper.cpp");
+#endif
+}
+
+Batch open(const OnnxOptions& options, std::stop_token stop) {
+    if (stop.stop_requested())
+        throw Cancelled();
+#if PLANB_WHISPER_HAS_ONNX
+    if (!options.runtime.is_absolute())
+        throw OnnxInitializationError("ONNX Whisper requires an absolute runtime library path");
+    const auto& profile = detail::onnx_whisper_profile(options.tier);
+    return Batch([&](std::stop_token token) { return detail::make_onnx_whisper(options, profile, token); }, stop);
+#else
+    (void)options;
+    throw std::runtime_error("This SDK build does not include ONNX Whisper");
 #endif
 }
 

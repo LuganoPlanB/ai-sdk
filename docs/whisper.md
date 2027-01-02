@@ -39,6 +39,102 @@ interfaces permit it. A stopped operation throws `planb::whisper::Cancelled`.
 Invalid requests and malformed backend results throw before a cue batch
 is returned.
 
+## ONNX
+
+Configure the SDK with the pinned `PLANB_LLM_ONNXRUNTIME_PACKAGE` to enable
+`Backend::onnx`. Choose it explicitly with the `open(OnnxOptions)` overload.
+Pass the absolute path to the SDK's ONNX Runtime library and select
+`OnnxTier::turbo` or `OnnxTier::tiny`. Supply a complete model directory,
+or leave the directory empty to look up that exact profile in local caches.
+Lookup and setup are offline.
+
+The default provider is CPU. Pass the
+[shared ONNX provider options](cpu-inference.md#typed-onnx-sessions)
+for an explicitly requested accelerated provider or a hardware preference.
+The optional observer receives the encoder and decoder's selection reports
+after admission and metadata checks. `Batch::identity()` reports the admitted
+device for each graph if they differ. Forced provider modes require both
+graphs to admit that provider. A failed runtime or graph setup raises
+`OnnxInitializationError`. Model verification errors remain
+`planb::llm::ModelError`, and a failed graph run raises `planb::onnx::Error`.
+
+The native adapter pads each window for feature extraction, keeps prompt
+and decoder cache state within that window, and emits segment timestamps
+from Whisper's timestamp tokens. Select an export-supported language code
+or use automatic language detection. Stop requests discard the complete
+window. The caller can replay it with fresh state.
+
+### Export profiles
+
+The export profiles identify Fangjun Kuang's k2-fsa/sherpa-onnx INT8
+exports of OpenAI's multilingual Whisper checkpoints.
+[The publisher's export guide](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/whisper/export-onnx.html)
+identifies each original model and its ONNX distribution. The full revisions,
+relative paths, byte counts and SHA-256 pins are in `src/whisper_onnx_profile.cpp`.
+
+| Tier | Pinned export | Model type | Mel bins | Decoder width | Languages | Vocabulary |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Large-v3 Turbo | [csukuangfj/sherpa-onnx-whisper-turbo](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/tree/2ca6ff69fc878651b770880507669577ac41c2ff) | `whisper-turbo` | 128 | 1280 | 100 | 51866 |
+| Tiny | [csukuangfj/sherpa-onnx-whisper-tiny](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/tree/65176e2deb88badc814a94058666cadccc29b61c) | `whisper-tiny` | 80 | 384 | 99 | 51865 |
+
+Use the encoder and decoder with the `.int8.onnx` suffix and the accompanying
+`-tokens.txt` table. These INT8 exports embed their initializers. The full-precision
+Turbo encoder has a separate `.weights` file and is outside this profile.
+Each tier has its own registry and Hub repository identity. Lookup verifies a
+complete explicit directory, the pinned registry selection, or the exact Hub
+snapshot. A missing or mismatched file fails lookup.
+
+The model weights originate from [OpenAI Whisper](https://github.com/openai/whisper/tree/v20240930),
+which releases its code and weights under the [MIT license](https://github.com/openai/whisper/blob/v20240930/LICENSE).
+The Hub export snapshots have no separate license file or model-card license.
+The profile notice attributes the original weights to OpenAI and the ONNX
+conversion to Fangjun Kuang. Review the applicable notice before exposing
+acquisition or redistribution.
+
+For a metadata-only pin check, query
+`https://huggingface.co/api/models/<owner>/<repo>/revision/<commit>?blobs=true`.
+Check the full revision and the selected files' published sizes and LFS
+SHA-256 values. Compare each graph entry with its small Git LFS pointer at
+`https://huggingface.co/<owner>/<repo>/raw/<commit>/<file>`. The raw
+`-tokens.txt` file at that revision has 50,257 rows of base64-encoded token
+bytes and integer IDs from 0 to 50,256. The final row `= 50256` represents
+empty token bytes. Both tables match OpenAI's multilingual vocabulary byte
+for byte.
+Hash the raw table with SHA-256 and compare its Git blob ID with the API.
+These checks use the API, raw pointers and text metadata only.
+
+The [publisher's export source at Turbo support](https://github.com/k2-fsa/sherpa-onnx/blob/66feecb2b5/scripts/whisper/export-onnx.py)
+describes layout version 1. Both profiles use mono 16 kHz PCM padded to
+480,000 samples for a 30-second input. OpenAI's [log-Mel frontend](https://github.com/openai/whisper/blob/v20240930/whisper/audio.py)
+uses a periodic Hann window, a centered 400-point STFT with reflection
+padding, a hop of 160 samples and Slaney mel filters. It drops the final STFT
+frame, takes squared magnitudes, applies `log10(max(mel, 1e-10))`, floors
+the result at the peak minus 8 and applies `(value + 4) / 4`.
+
+The full-window encoder takes float32 `mel` at shape `[batch, mel_bins, 3000]`
+and produces float32 `n_layer_cross_k` and `n_layer_cross_v`, each at
+`[4, batch, 1500, decoder_width]`. The decoder takes those two cross-attention
+caches, int64 `tokens` at `[batch, token_count]`, and int64 `offset` at `[1]`.
+It also takes float32 `in_n_layer_self_k_cache` and `in_n_layer_self_v_cache`
+at `[4, batch, 448, decoder_width]`. It returns float32 `logits` at
+`[batch, token_count, vocabulary_size]` and updated caches
+`out_n_layer_self_k_cache` and `out_n_layer_self_v_cache` at the same self-cache
+shape. The decoder uses its internal causal mask for the prompt and updates
+the cache at the supplied offset. Cached steps feed one new token at a time.
+The adapter checks named tensor declarations before decoding and checks
+concrete output shapes on every call.
+
+The [Whisper tokenizer](https://github.com/openai/whisper/blob/v20240930/whisper/tokenizer.py)
+defines control and timestamp IDs beyond the base token table. Both profiles
+use EOT 50257 and SOT 50258. Tiny uses transcribe 50359, no-speech 50362 and
+first timestamp 50364. Turbo uses transcribe 50360, no-speech 50363 and first
+timestamp 50365. The 1,501 timestamp IDs represent 0 through 30 seconds in
+20 ms steps. Segment tokens are part of `logits`.
+
+Model-free tests validate the profile and run the native pipeline with
+generated ONNX graphs. Real speech quality and hardware qualification
+require separate testing with the exact installed export and runtime.
+
 ## OpenVINO GenAI
 
 On native Windows or Linux x64, set `PLANB_WHISPER_GENAI_ROOT` to the verified,

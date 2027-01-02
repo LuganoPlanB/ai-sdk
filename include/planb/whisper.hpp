@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <planb/llm.h>
+
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -27,7 +29,7 @@ inline constexpr std::size_t max_window_samples = max_window_seconds * sample_ra
 inline constexpr std::size_t max_segments = 4'096;
 inline constexpr std::size_t max_text_bytes = 1024 * 1024;
 
-enum class Backend { openvino, whisper_cpp };
+enum class Backend { openvino, whisper_cpp, onnx };
 enum class Task { transcribe };
 
 struct Identity {
@@ -152,6 +154,22 @@ struct WhisperCppOptions {
     int gpu_index = 0;
 };
 
+enum class OnnxTier { turbo, tiny };
+
+class OnnxInitializationError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+struct OnnxOptions {
+    std::filesystem::path runtime; // Absolute path to the pinned SDK ORT library.
+    std::filesystem::path model;   // Optional explicit directory for the exact export.
+    OnnxTier tier = OnnxTier::turbo;
+    const planb_llm_session_options* provider = nullptr; // Defaults to CPU.
+    // Called with encoder/decoder selection after both graphs validate.
+    std::function<void(const planb_llm_selection&, const planb_llm_selection&)> observe;
+};
+
 // These queries report build capabilities and do not load models or inspect devices.
 [[nodiscard]] bool available(Backend backend) noexcept;
 [[nodiscard]] bool available(WhisperCppDevice device) noexcept;
@@ -159,5 +177,6 @@ struct WhisperCppOptions {
 // are explicit. The OpenVINO overload may retry only within the given device list.
 [[nodiscard]] Batch open(const OpenVinoOptions& options, std::stop_token stop = {});
 [[nodiscard]] Batch open(const WhisperCppOptions& options, std::stop_token stop = {});
+[[nodiscard]] Batch open(const OnnxOptions& options, std::stop_token stop = {});
 
 } // namespace planb::whisper

@@ -606,6 +606,55 @@ struct Outputs {
     }
 };
 
+ElementType describe_type(ONNXTensorElementDataType type) noexcept {
+    switch (type) {
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: return ElementType::float32;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16: return ElementType::float16;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64: return ElementType::int64;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: return ElementType::int32;
+    default: return ElementType::unsupported;
+    }
+}
+
+std::vector<TensorInfo> describe_tensors(const OrtApi& api, const OrtSession* session, bool inputs) {
+    const auto count = inputs ? api.SessionGetInputCount : api.SessionGetOutputCount;
+    const auto name = inputs ? api.SessionGetInputName : api.SessionGetOutputName;
+    const auto type_info = inputs ? api.SessionGetInputTypeInfo : api.SessionGetOutputTypeInfo;
+    std::size_t size = 0;
+    OrtAllocator* allocator = nullptr;
+    check(api, count(session, &size));
+    check(api, api.GetAllocatorWithDefaultOptions(&allocator));
+    const auto release = [allocator](char* value) { allocator->Free(allocator, value); };
+    std::vector<TensorInfo> tensors;
+    tensors.reserve(size);
+    for (std::size_t index = 0; index < size; ++index) {
+        char* tensor_name = nullptr;
+        auto* status = name(session, index, allocator, &tensor_name);
+        const std::unique_ptr<char, decltype(release)> owned_name(tensor_name, release);
+        check(api, status);
+        if (!tensor_name)
+            throw Error(PLANB_LLM_PROVIDER_UNAVAILABLE, "ONNX graph tensor has no name.");
+        TensorInfo tensor{tensor_name, ElementType::unsupported, {}};
+        OrtTypeInfo* info = nullptr;
+        status = type_info(session, index, &info);
+        const OrtPtr<OrtTypeInfo, &OrtApi::ReleaseTypeInfo> owned_info(info, {&api});
+        check(api, status);
+        const OrtTensorTypeAndShapeInfo* shape = nullptr;
+        check(api, api.CastTypeInfoToTensorInfo(info, &shape));
+        if (shape) {
+            ONNXTensorElementDataType element{};
+            std::size_t rank = 0;
+            check(api, api.GetTensorElementType(shape, &element));
+            check(api, api.GetDimensionsCount(shape, &rank));
+            tensor.element = describe_type(element);
+            tensor.shape.resize(rank);
+            check(api, api.GetDimensions(shape, tensor.shape.data(), rank));
+        }
+        tensors.push_back(std::move(tensor));
+    }
+    return tensors;
+}
+
 } // namespace
 
 struct Session::Impl {
@@ -770,6 +819,34 @@ planb_llm_selection Session::selection() const noexcept {
     auto report = impl_->selection.info;
     report.run_succeeded = impl_->run_succeeded.load(std::memory_order_relaxed);
     return report;
+}
+
+std::vector<TensorInfo> Session::inputs() const {
+    return describe_tensors(impl_->api, impl_->session.get(), true);
+}
+
+std::vector<TensorInfo> Session::outputs() const {
+    return describe_tensors(impl_->api, impl_->session.get(), false);
+}
+
+std::optional<std::string> Session::model_metadata(std::string_view key) const {
+    if (key.empty() || key.find('\0') != key.npos)
+        throw Error(PLANB_LLM_INVALID_ARGUMENT, "Invalid ONNX model metadata key.");
+    const auto& api = impl_->api;
+    OrtAllocator* allocator = nullptr;
+    check(api, api.GetAllocatorWithDefaultOptions(&allocator));
+    OrtModelMetadata* metadata = nullptr;
+    auto* status = api.SessionGetModelMetadata(impl_->session.get(), &metadata);
+    const OrtPtr<OrtModelMetadata, &OrtApi::ReleaseModelMetadata> owned_metadata(metadata, {&api});
+    check(api, status);
+    char* value = nullptr;
+    status = api.ModelMetadataLookupCustomMetadataMap(metadata, allocator, std::string(key).c_str(), &value);
+    const auto release = [allocator](char* text) { allocator->Free(allocator, text); };
+    const std::unique_ptr<char, decltype(release)> owned_value(value, release);
+    check(api, status);
+    if (!value)
+        return std::nullopt;
+    return std::string(value);
 }
 
 std::vector<Tensor> Session::run(std::span<const Input> inputs, std::span<const std::string_view> outputs,

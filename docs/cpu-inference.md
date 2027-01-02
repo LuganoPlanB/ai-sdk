@@ -44,6 +44,9 @@ creating the environment. `runtime()` reports that origin and version.
 `available_providers()` lists providers built into the verified runtime.
 `selection()` reports the session's admitted provider and fallback outcome
 using the same options and status values as the text adapter.
+`inputs()` and `outputs()` return named tensor declarations with element types
+and dimensions. A symbolic dimension is reported as `-1`.
+`model_metadata(key)` returns a custom graph metadata value when present.
 
 Pass named tensors with concrete shapes to `run()`. Inputs borrow their
 storage for the duration of the call. Outputs arrive in the requested order

@@ -19,6 +19,14 @@ install(TARGETS planb-whisper EXPORT PlanBAITargets)
 install(FILES include/planb/whisper.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/planb")
 install(FILES docs/whisper.md DESTINATION "${CMAKE_INSTALL_DATADIR}/planb-ai-sdk")
 
+set(PLANB_WHISPER_HAS_ONNX OFF)
+if(TARGET PlanB::ONNX)
+    set(PLANB_WHISPER_HAS_ONNX ON)
+    target_sources(planb-whisper PRIVATE src/whisper_onnx_profile.cpp
+        src/whisper_onnx.cpp src/whisper_onnx_frontend.cpp)
+    target_link_libraries(planb-whisper PRIVATE PlanB::ONNX)
+endif()
+
 set(PLANB_WHISPER_HAS_GENAI OFF)
 set(PLANB_WHISPER_HAS_CPP OFF)
 set(PLANB_WHISPER_HAS_METAL OFF)
@@ -36,12 +44,41 @@ elseif(NOT PLANB_WHISPER_CPP_GPU STREQUAL "none")
     message(FATAL_ERROR "A whisper.cpp GPU mode requires the pinned whisper.cpp archive")
 endif()
 target_compile_definitions(planb-whisper PRIVATE
+    PLANB_WHISPER_HAS_ONNX=$<BOOL:${PLANB_WHISPER_HAS_ONNX}>
     PLANB_WHISPER_HAS_GENAI=$<BOOL:${PLANB_WHISPER_HAS_GENAI}>
     PLANB_WHISPER_HAS_CPP=$<BOOL:${PLANB_WHISPER_HAS_CPP}>
     PLANB_WHISPER_HAS_METAL=$<BOOL:${PLANB_WHISPER_HAS_METAL}>
     PLANB_WHISPER_HAS_VULKAN=$<BOOL:${PLANB_WHISPER_HAS_VULKAN}>)
 
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+    set(whisper_native_model_free_tests
+        whisper.windows whisper.malformed whisper.cancellation whisper.lifecycle whisper.native-linkage)
+    add_executable(planb_whisper_onnx_profile_tests tests/whisper_onnx_profile.cpp)
+    target_include_directories(planb_whisper_onnx_profile_tests PRIVATE src)
+    set_target_properties(planb_whisper_onnx_profile_tests PROPERTIES CXX_EXTENSIONS OFF)
+    if(TARGET PlanB::ONNX)
+        target_link_libraries(planb_whisper_onnx_profile_tests PRIVATE PlanB::Whisper PlanB::Models)
+        add_executable(planb_whisper_onnx_tests tests/whisper_onnx.cpp)
+        target_include_directories(planb_whisper_onnx_tests PRIVATE src)
+        target_link_libraries(planb_whisper_onnx_tests PRIVATE PlanB::Whisper PlanB::ONNX)
+        set_target_properties(planb_whisper_onnx_tests PROPERTIES CXX_EXTENSIONS OFF)
+        foreach(case IN ITEMS turbo tiny limit silence malformed fallback cancellation frontend)
+            add_test(NAME whisper.onnx-${case} COMMAND "${CMAKE_COMMAND}"
+                "-Dclient=$<TARGET_FILE:planb_whisper_onnx_tests>" "-Druntime=${ort_runtime}"
+                "-Dcase=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/distribution/onnx.cmake")
+            set_tests_properties(whisper.onnx-${case} PROPERTIES TIMEOUT 60
+                ENVIRONMENT "HF_HUB_OFFLINE=1;TRANSFORMERS_OFFLINE=1")
+            list(APPEND whisper_native_model_free_tests whisper.onnx-${case})
+        endforeach()
+    else()
+        target_sources(planb_whisper_onnx_profile_tests PRIVATE src/whisper_onnx_profile.cpp)
+        target_link_libraries(planb_whisper_onnx_profile_tests PRIVATE PlanB::Models)
+    endif()
+    foreach(case IN ITEMS profiles layout family shards revisions offline)
+        add_test(NAME whisper.onnx-export-${case} COMMAND planb_whisper_onnx_profile_tests ${case})
+        set_tests_properties(whisper.onnx-export-${case} PROPERTIES TIMEOUT 20
+            ENVIRONMENT "HF_HUB_OFFLINE=1;TRANSFORMERS_OFFLINE=1")
+    endforeach()
     add_executable(planb_whisper_tests tests/whisper.cpp)
     target_link_libraries(planb_whisper_tests PRIVATE PlanB::Whisper)
     set_target_properties(planb_whisper_tests PROPERTIES CXX_EXTENSIONS OFF)
@@ -54,10 +91,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     set_target_properties(planb_whisper_linkage PROPERTIES CXX_EXTENSIONS OFF)
     add_test(NAME whisper.native-linkage COMMAND planb_whisper_linkage
         "${PLANB_WHISPER_HAS_GENAI}" "${PLANB_WHISPER_HAS_CPP}"
-        "${PLANB_WHISPER_HAS_METAL}" "${PLANB_WHISPER_HAS_VULKAN}")
+        "${PLANB_WHISPER_HAS_METAL}" "${PLANB_WHISPER_HAS_VULKAN}" "${PLANB_WHISPER_HAS_ONNX}")
     set_tests_properties(whisper.native-linkage PROPERTIES TIMEOUT 20)
-    set(whisper_native_model_free_tests
-        whisper.windows whisper.malformed whisper.cancellation whisper.lifecycle whisper.native-linkage)
     if(PLANB_WHISPER_HAS_GENAI)
         add_executable(planb_whisper_genai_tests tests/whisper_openvino.cpp)
         target_include_directories(planb_whisper_genai_tests PRIVATE src)

@@ -50,7 +50,7 @@ set_target_properties(installed_whisper_linkage PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(installed_whisper_linkage PRIVATE PlanB::Whisper PlanB::AI)
 add_test(NAME ai.installed-whisper-linkage COMMAND installed_whisper_linkage
     "${PlanBAI_Whisper_GenAI}" "${PlanBAI_Whisper_Cpp}"
-    "${PlanBAI_Whisper_Metal}" "${PlanBAI_Whisper_Vulkan}")
+    "${PlanBAI_Whisper_Metal}" "${PlanBAI_Whisper_Vulkan}" "${PlanBAI_Whisper_ONNX}")
 set_tests_properties(ai.installed-whisper-linkage PROPERTIES TIMEOUT 20)
 if(WIN32 AND TARGET PlanB::WhisperCppPrivate)
     foreach(test IN ITEMS ai.installed-whisper ai.installed-whisper-linkage)

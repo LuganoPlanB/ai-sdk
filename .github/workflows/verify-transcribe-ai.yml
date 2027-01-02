@@ -46,7 +46,7 @@ jobs:
           }
           $testedTree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $expectedTree = 'bef8f89d601f7bf4ccf0bda49b05a7a2f6623d34'
+          $expectedTree = '0e44ed949adf788c79876ef8cf946e33668ec54e'
           $candidateIndex = Join-Path $env:RUNNER_TEMP ("transcribe-sdk-" + [guid]::NewGuid() + ".index")
           $previousIndex = $env:GIT_INDEX_FILE
           try {
@@ -220,10 +220,10 @@ jobs:
             run = $env:GITHUB_RUN_ID
             attempt = $env:GITHUB_RUN_ATTEMPT
             revision = $env:GITHUB_SHA
-            candidateTree = 'bef8f89d601f7bf4ccf0bda49b05a7a2f6623d34'
+            candidateTree = '0e44ed949adf788c79876ef8cf946e33668ec54e'
             archive = Split-Path -Leaf $archive
             sha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            configuration = 'OpenVINO GenAI and whisper.cpp CPU'
+            configuration = 'OpenVINO GenAI, ONNX and whisper.cpp CPU'
           } | ConvertTo-Json | Set-Content -LiteralPath "$root/evidence/speech-identity.json" -Encoding utf8
 
       - name: Run relocated combined speech and text consumers without Python
@@ -284,6 +284,20 @@ jobs:
 
           foreach ($check in @(
             @{ name = 'whisper.xml'; cases = @(
+              'whisper.onnx-cancellation',
+              'whisper.onnx-export-family',
+              'whisper.onnx-export-layout',
+              'whisper.onnx-export-offline',
+              'whisper.onnx-export-profiles',
+              'whisper.onnx-export-revisions',
+              'whisper.onnx-export-shards',
+              'whisper.onnx-fallback',
+              'whisper.onnx-frontend',
+              'whisper.onnx-limit',
+              'whisper.onnx-malformed',
+              'whisper.onnx-silence',
+              'whisper.onnx-tiny',
+              'whisper.onnx-turbo',
               'whisper.cancellation', 'whisper.cpp-native-contract', 'whisper.lifecycle', 'whisper.malformed',
               'whisper.native-linkage', 'whisper.openvino-contract', 'whisper.windows'
             ) },
